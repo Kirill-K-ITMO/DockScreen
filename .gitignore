@@ -1,5 +1,7 @@
 .venv/
 .venv-admet/
+.venv-qsar/
+settings/QSAR_TRAINING_*.json
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -22,7 +24,6 @@ build/
 pytest-cache-files-*/
 CURRENT_GOAL.md
 docs/SPEC.md
-docs/PLAN.md
 docs/REVIEW.md
 docs/STATUS.md
 docs/GITHUB.md

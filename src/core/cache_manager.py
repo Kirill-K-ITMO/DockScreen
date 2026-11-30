@@ -191,7 +191,7 @@ class CacheManager:
             raise ValueError("Reports are experiment history, not disposable cache")
         if older_than_days is not None:
             raise ValueError("Age-based eviction is not implemented; use an explicit cache clear")
-        if confirm and input("Clear reusable calculation cache? (yes/no): ").strip().lower() not in (
+        if confirm and input("Clear reusable calculation cache? [y/N]: ").strip().lower() not in (
                 'yes', 'y', 'да', 'д'):
             return {'deleted_files': 0, 'deleted_entries': 0, 'freed_space': 0}
         count = self.calculation_cache.clear(kinds[location])
@@ -279,7 +279,7 @@ class CacheManager:
             shutil.copytree(backup_path / 'output', staging / 'output')
             if self._inventory(staging / 'output') != manifest['sha256']:
                 raise ValueError("Staged backup checksum mismatch")
-            if confirm and input("Restore verified backup? (yes/no): ").strip().lower() not in (
+            if confirm and input("Restore verified backup? [y/N]: ").strip().lower() not in (
                     'yes', 'y', 'да', 'д'):
                 return False
             if output.exists():

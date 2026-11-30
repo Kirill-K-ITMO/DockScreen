@@ -16,16 +16,23 @@ from src.reporting.pareto import select_pareto
 from src.reporting.document_names import publish_documents
 from src.core.settings_paths import settings_path, editable_settings_path, run_settings_dir
 
-HEADERS = ['Параметр', 'Использование', 'Направление', 'Не ниже', 'Не выше', 'Цель от', 'Цель до', 'Пояснение']
-ROLES = {'сравнивать': 'objective', 'ограничение': 'constraint', 'не учитывать': 'display',
-         'objective': 'objective', 'constraint': 'constraint', 'ignore': 'display', 'display': 'display'}
-DIRECTIONS = {'минимум': 'min', 'максимум': 'max', 'диапазон': 'range', 'min': 'min', 'max': 'max', 'range': 'range'}
+HEADERS = ['Parameter', 'Use', 'Direction', 'Minimum', 'Maximum', 'Target from', 'Target to', 'Notes']
+ROLES = {'objective': 'objective', 'constraint': 'constraint', 'ignore': 'display', 'display': 'display'}
+DIRECTIONS = {'min': 'min', 'max': 'max', 'range': 'range'}
+# Input compatibility only: new templates and messages use English.
+LEGACY_HEADERS = {
+    'Параметр': 'Parameter', 'Использование': 'Use', 'Направление': 'Direction',
+    'Не ниже': 'Minimum', 'Не выше': 'Maximum', 'Цель от': 'Target from',
+    'Цель до': 'Target to', 'Пояснение': 'Notes',
+}
+ROLES.update({'сравнивать': 'objective', 'ограничение': 'constraint', 'не учитывать': 'display'})
+DIRECTIONS.update({'минимум': 'min', 'максимум': 'max', 'диапазон': 'range'})
 EXPLANATIONS = {
-    'docking_score': 'Оценка докинга, kcal/mol. Меньше — предпочтительнее по этой цели; не экспериментальная активность.',
-    'DILI': 'Выход классификатора 0–1. Не клиническая вероятность. Граница 0.5 — пользовательский сценарий, не норматив.',
-    'ClinTox': 'Clinical Toxicity: выход классификатора 0–1. Не частота клинических осложнений; граница 0.5 — пользовательский сценарий.',
-    'hERG': 'Выход классификатора 0–1: сигнал блокады hERG. Не клиническая вероятность; граница 0.5 — пользовательский сценарий.',
-    'Bioavailability_Ma': 'Выход классификатора 0–1. Не процент биодоступности.',
+    'docking_score': 'Docking score, kcal/mol. Lower is preferred for this objective; not experimental activity.',
+    'DILI': 'Classifier score 0–1. Not a clinical probability. The 0.5 boundary is a user scenario, not a standard.',
+    'ClinTox': 'Clinical Toxicity: classifier score 0–1. Not a clinical complication rate; the 0.5 boundary is a user scenario.',
+    'hERG': 'Classifier score 0–1: hERG blockade signal. Not a clinical probability; the 0.5 boundary is a user scenario.',
+    'Bioavailability_Ma': 'Classifier score 0–1. Not percent bioavailability.',
 }
 DEFAULT_PRESET_ID = 'user-default-v3'
 DEFAULT_PRESET = (
@@ -55,17 +62,17 @@ def _csv_bytes(rows):
 def write_criteria_template(data, path, *, catalogue=False):
     """Create a new editable UTF-8 CSV; never overwrite an existing input."""
     path = Path(path)
-    if path.suffix.lower() != '.csv': raise ValueError('Файл настроек должен иметь расширение .csv')
+    if path.suffix.lower() != '.csv': raise ValueError('Settings file must have the .csv extension')
     defaults = {s['key']: s for s in default_criteria(data)}
     keys = list(data['endpoints']) if catalogue else list(defaults)
     rows = []
     for key in keys:
         meta = data['endpoints'][key]
-        note = EXPLANATIONS.get(key, f"{meta.get('name', key)}; единицы: {meta.get('units', 'не указаны')}")
+        note = EXPLANATIONS.get(key, f"{meta.get('name', key)}; units: {meta.get('units', 'not specified')}")
         if meta.get('R^2') and float(meta['R^2']) < 0:
-            note += ' В метаданных модели отрицательное R²: слабое качество на той оценке.'
-        rows.append([key, 'не учитывать' if catalogue else 'сравнивать',
-                     '' if catalogue else 'максимум' if defaults[key]['direction'] == 'max' else 'минимум',
+            note += ' Model metadata has negative R²: weak performance on that evaluation.'
+        rows.append([key, 'display' if catalogue else 'objective',
+                     '' if catalogue else 'max' if defaults[key]['direction'] == 'max' else 'min',
                      defaults[key]['min'] if not catalogue and defaults[key]['min'] is not None else '',
                      defaults[key]['max'] if not catalogue and defaults[key]['max'] is not None else '', '', '', note])
     content = _csv_bytes(rows)
@@ -80,68 +87,70 @@ def read_criteria(content, endpoints):
     try:
         text = content.decode('utf-8-sig')
     except UnicodeDecodeError:
-        raise ValueError('Сохраните настройки как CSV UTF-8; кодировка файла не распознана') from None
+        raise ValueError('Save settings as UTF-8 CSV; file encoding was not recognized') from None
     try:
         options = {'dialect': csv.Sniffer().sniff(text[:8192], delimiters=';,\t')}
     except csv.Error:
         options = {'delimiter': ';'}
     reader = csv.DictReader(io.StringIO(text, newline=''), strict=True, **options)
+    if reader.fieldnames:
+        reader.fieldnames = [LEGACY_HEADERS.get(field,field) for field in reader.fieldnames]
     fields = reader.fieldnames
     if not fields or len(fields) != len(set(fields)) or set(fields) != set(HEADERS):
-        raise ValueError('Ожидаются столбцы: ' + '; '.join(HEADERS))
+        raise ValueError('Expected columns: ' + '; '.join(HEADERS))
     settings, seen = [], set()
     for ordinal, row in enumerate(reader, 2):
         if None in row or any(v is None for v in row.values()):
-            raise ValueError(f'Строка {ordinal}: неверное число столбцов')
+            raise ValueError(f'Row {ordinal}: incorrect number of columns')
         row = {k: v.strip() for k, v in row.items()}
         if not any(row.values()): continue
-        key = row['Параметр']
-        prefix = f'Строка {ordinal}, {key!r}: '
-        if key not in endpoints: raise ValueError(prefix + 'неизвестный параметр; возьмите имя из каталога параметров')
-        if key in seen: raise ValueError(prefix + 'параметр указан повторно')
+        key = row['Parameter']
+        prefix = f'Row {ordinal}, {key!r}: '
+        if key not in endpoints: raise ValueError(prefix + 'unknown parameter; use a name from the parameter catalogue')
+        if key in seen: raise ValueError(prefix + 'parameter specified more than once')
         seen.add(key)
-        role = ROLES.get(row['Использование'].casefold())
-        if role is None: raise ValueError(prefix + 'использование: сравнивать / ограничение / не учитывать')
+        role = ROLES.get(row['Use'].casefold())
+        if role is None: raise ValueError(prefix + 'use: objective / constraint / display')
         if role == 'display':
             settings.append({'key': key, 'role': role, 'direction': 'min',
                              'min': None, 'max': None, 'low': None, 'high': None})
             continue
-        direction = DIRECTIONS.get(row['Направление'].casefold()) if row['Направление'] else None
+        direction = DIRECTIONS.get(row['Direction'].casefold()) if row['Direction'] else None
         if role == 'objective' and direction is None:
-            raise ValueError(prefix + 'направление: минимум / максимум / диапазон')
-        if role != 'objective' and row['Направление']:
-            raise ValueError(prefix + 'направление заполняется только для «сравнивать»')
+            raise ValueError(prefix + 'direction: min / max / range')
+        if role != 'objective' and row['Direction']:
+            raise ValueError(prefix + 'direction is only used for an objective')
         values = {}
-        for title, field in [('Не ниже', 'min'), ('Не выше', 'max'), ('Цель от', 'low'), ('Цель до', 'high')]:
+        for title, field in [('Minimum', 'min'), ('Maximum', 'max'), ('Target from', 'low'), ('Target to', 'high')]:
             value = row[title]
             try:
                 value = float(value.replace(',', '.')) if value else None
             except ValueError:
-                raise ValueError(prefix + f'{title}: нужно число или пустая ячейка') from None
+                raise ValueError(prefix + f'{title}: a number or an empty cell is required') from None
             if value is not None and not math.isfinite(value):
-                raise ValueError(prefix + f'{title}: число должно быть конечным')
+                raise ValueError(prefix + f'{title}: number must be finite')
             values[field] = value
         if values['min'] is not None and values['max'] is not None and values['min'] > values['max']:
-            raise ValueError(prefix + '«Не ниже» больше «Не выше»')
+            raise ValueError(prefix + 'Minimum exceeds Maximum')
         if role == 'constraint' and values['min'] is None and values['max'] is None:
-            raise ValueError(prefix + 'для ограничения заполните хотя бы одну границу')
+            raise ValueError(prefix + 'a constraint requires at least one bound')
         if direction == 'range':
             if values['low'] is None or values['high'] is None or values['low'] > values['high']:
-                raise ValueError(prefix + 'заполните корректный желаемый диапазон «Цель от» / «Цель до»')
+                raise ValueError(prefix + 'enter a valid desired range using Target from / Target to')
         elif values['low'] is not None or values['high'] is not None:
-            raise ValueError(prefix + '«Цель от» / «Цель до» нужны только для направления «диапазон»')
+            raise ValueError(prefix + 'Target from / Target to are only used with direction range')
         settings.append({'key': key, 'role': role, 'direction': direction or 'min', **values})
     if not any(s['role'] != 'display' for s in settings):
-        raise ValueError('В CSV не выбрано ни одной цели или ограничения')
+        raise ValueError('CSV selects no objectives or constraints')
     return settings
 
 
 def choose_protocol(data, target, protocol_id=None):
-    if not target: raise ValueError('Явно выберите мишень/профиль для отбора')
+    if not target: raise ValueError('Explicitly choose a target/profile for selection')
     protocols = [p for p in data['protocols'] if p['target'] == target and
                  (protocol_id is None or p['id'] == protocol_id)]
     if len(protocols) != 1:
-        raise ValueError('Выберите один конкретный протокол. Доступны: ' +
+        raise ValueError('Choose one specific protocol. Available: ' +
                          ', '.join(p['id'] for p in data['protocols'] if p['target'] == target))
     return protocols[0]
 
@@ -154,8 +163,8 @@ def apply_criteria(data, settings, protocol):
         score = dock.get('score') if matched else None
         rows.append({**original, 'values': {**original['values'], 'docking_score': score},
                      'eligible': matched and type(score) in (float, int) and math.isfinite(score),
-                     'error': 'Несовместимый протокол докинга' if dock.get('protocol') and not matched else
-                              dock.get('error') or 'Нет успешного докинга для выбранного протокола'})
+                     'error': 'Incompatible docking protocol' if dock.get('protocol') and not matched else
+                              dock.get('error') or 'No successful docking for the selected protocol'})
     decisions = select_pareto(rows, settings)
     return [{**row, 'selection': decision} for row, decision in zip(rows, decisions)]
 
@@ -181,7 +190,7 @@ def run_pareto(root, run_dir, criteria_path, *, target, protocol_id=None, preset
                 'criteria_sha256': hashlib.sha256(content).hexdigest(), 'criteria': settings,
                 'protocol': protocol, 'counts': counts, 'endpoints': data['endpoints'],
                 'admet_metadata': data['admet_metadata'],
-                'note': 'Технический отбор по модельным оценкам; клиническая пригодность не установлена.'}
+                'note': 'Technical selection based on model scores; clinical suitability has not been established.'}
     token = uuid.uuid4().hex
     destination = run_dir / 'pareto' / ('selection-' + token)
     staging = run_dir / 'pareto' / ('.incomplete-' + token)
@@ -219,9 +228,9 @@ def run_default_pareto(root, run_dir):
     data = build_combined_data(root, run_dir)
     missing = {s['key'] for s in DEFAULT_PRESET} - set(data['endpoints'])
     if missing:
-        raise ValueError('Для полного набора по умолчанию отсутствуют параметры: ' + ', '.join(sorted(missing)))
+        raise ValueError('Parameters missing for the complete default preset: ' + ', '.join(sorted(missing)))
     settings = default_criteria(data)
-    rows = [[s['key'], 'сравнивать', 'максимум' if s['direction'] == 'max' else 'минимум',
+    rows = [[s['key'], 'objective', 'max' if s['direction'] == 'max' else 'min',
              s['min'] if s['min'] is not None else '', s['max'] if s['max'] is not None else '',
              '', '', EXPLANATIONS[s['key']]] for s in settings]
     content = _csv_bytes(rows)
@@ -276,8 +285,8 @@ def pareto_csv_menu(root, console):
     console.print(f'Settings: {path}', markup=False)
     console.print(f'Available parameter catalogue: {catalogue}', markup=False)
     console.print('Edit and save the CSV. Unlisted parameters do not affect selection.\n'
-                  'сравнивать = Pareto objective; ограничение = filter only; не учитывать = disabled.\n'
-                  'Не ниже / Не выше = bounds; Цель от / Цель до = desired interval without exclusion.\n'
+                  'objective = Pareto objective; constraint = filter only; display = disabled.\n'
+                  'Minimum / Maximum = bounds; Target from / Target to = desired interval without exclusion.\n'
                   'DILI/ClinTox/hERG bounds 0.5 define a user scenario, not clinical standards.\n'
                   'Bioavailability_Ma ≥0.5 means a model score, not percent bioavailability.', markup=False)
     action = console.input('Enter — templates ready, exit; 1 — apply saved CSV: ').strip()
@@ -303,37 +312,37 @@ def _html(document, rows, metrics):
     """Read-only summary with escaped scientific labels and original names."""
     def h(value): return escape(str(value))
     c = document['counts']
-    result = ['<!doctype html><html lang="ru"><meta charset="utf-8"><title>DockScreen — отбор из CSV</title>',
+    result = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>DockScreen — CSV selection</title>',
               '<style>body{font:15px system-ui;background:#f4f7f2;color:#183b32;margin:32px}section{background:white;padding:24px;margin:18px 0;border-radius:12px}table{border-collapse:collapse;width:100%}td,th{padding:10px;text-align:left;border-bottom:1px solid #d6dfd7}pre{white-space:pre-wrap}img{max-width:260px}.scroll{overflow:auto}.front{color:#007361}small{color:#52675e}</style>',
-              '<h1>Отбор кандидатов по CSV</h1>', f'<p>Мишень: <b>{h(document["protocol"]["target"])}</b></p>',
-              f'<section><h2>Total: {c["total"]} · feasible: {c["feasible"]} · фронт Парето: {c["front"]}</h2>',
-              '<p>Настройки взяты из criteria.csv. Для изменения отбора отредактируйте исходный CSV и запустите отбор ещё раз. Докинг и ADMET повторяться не будут.</p>']
-    if not c['objectives']: result.append('<p>Цели сравнения не выбраны: показаны прошедшие ограничения, фронт не определяется.</p>')
-    elif not c['feasible']: result.append('<p>Ни один кандидат не прошёл ограничения. Причины перечислены в таблице; проверьте заданные границы и наличие значений.</p>')
-    result.append('<p>Докинг не равен экспериментальной активности. ADMET-классификаторы не являются клиническими вероятностями; Bioavailability_Ma не процент. Неопределённость не оценена.</p></section><section><h2>Применённые настройки</h2><table><tr><th>Параметр</th><th>Использование</th><th>Цель</th><th>Допустимые границы</th><th>Желаемый диапазон</th></tr>')
+              '<h1>CSV-based candidate selection</h1>', f'<p>Target: <b>{h(document["protocol"]["target"])}</b></p>',
+              f'<section><h2>Total: {c["total"]} · feasible: {c["feasible"]} · Pareto front: {c["front"]}</h2>',
+              '<p>Settings come from criteria.csv. To change the selection, edit the criteria CSV and run selection again. Docking and ADMET will not be repeated.</p>']
+    if not c['objectives']: result.append('<p>No objectives selected: rows passing constraints are shown; the front is not defined.</p>')
+    elif not c['feasible']: result.append('<p>No candidates passed the constraints. Reasons are listed in the table; check bounds and missing values.</p>')
+    result.append('<p>Docking is not experimental activity. ADMET classifier scores are not clinical probabilities; Bioavailability_Ma is not a percentage. Uncertainty was not estimated.</p></section><section><h2>Applied settings</h2><table><tr><th>Parameter</th><th>Use</th><th>Objective</th><th>Feasibility bounds</th><th>Desired range</th></tr>')
     for s in document['criteria']:
         if s['role'] == 'display': continue
         meta = document['endpoints'].get(s['key'], {})
         note = EXPLANATIONS.get(s['key'], '')
         if meta.get('R^2') and float(meta['R^2']) < 0:
-            note += ' Отрицательное R² в метаданных модели: слабое качество на этой оценке.'
+            note += ' Model metadata has negative R²: weak performance on this evaluation.'
         caption = s['key'] + (f' ({meta["units"]})' if meta.get('units') not in (None, '', '-') else '')
         if note: caption += ' — ' + note
-        result.append('<tr>' + ''.join(f'<td>{h(v)}</td>' for v in [caption, 'Сравнивать' if s['role'] == 'objective' else 'Только ограничение',
-            {'min': 'Меньше', 'max': 'Больше', 'range': 'К диапазону'}[s['direction']] if s['role'] == 'objective' else '—',
-            f'{s["min"] if s["min"] is not None else "без нижней"} … {s["max"] if s["max"] is not None else "без верхней"}',
+        result.append('<tr>' + ''.join(f'<td>{h(v)}</td>' for v in [caption, 'Objective' if s['role'] == 'objective' else 'Constraint only',
+            {'min': 'Lower', 'max': 'Higher', 'range': 'Distance to range'}[s['direction']] if s['role'] == 'objective' else '—',
+            f'{s["min"] if s["min"] is not None else "no lower bound"} … {s["max"] if s["max"] is not None else "no upper bound"}',
             f'{s["low"]} … {s["high"]}' if s['direction'] == 'range' else '—']) + '</tr>')
     result.append('</table></section>' + _projection_svg(rows, metrics))
-    result.append('<section><h2>Все кандидаты и причины отбора</h2><div class="scroll"><table><tr>' + ''.join(f'<th>{h(v)}</th>' for v in ['Строка', 'Имя', *metrics, 'Результат']) + '</tr>')
-    names = {r['id']: f'{r["name"]} (строка {r["row_id"]})' for r in rows}
+    result.append('<section><h2>All candidates and selection reasons</h2><div class="scroll"><table><tr>' + ''.join(f'<th>{h(v)}</th>' for v in ['Row', 'Name', *metrics, 'Result']) + '</tr>')
+    names = {r['id']: f'{r["name"]} (row {r["row_id"]})' for r in rows}
     for r in rows:
         d = r['selection']
-        status = '; '.join(d['reasons']) if d['reasons'] else 'Фронт Парето' if d['front'] else 'Доминируют: ' + ', '.join(names[i] for i in d['dominators']) if d['dominators'] else 'Прошёл ограничения; цели не выбраны'
-        result.append('<tr>' + ''.join(f'<td>{h(v)}</td>' for v in [r['row_id'], r['name'], *[r['values'].get(k) if r['values'].get(k) is not None else 'нет значения' for k in metrics], status]) + '</tr>')
-    result.append('</table></div></section><section><h2>Структуры кандидатов фронта</h2>'
-        '<p>Краткое досье каждого кандидата. DILI, ClinTox, hERG и AMES — модельные сигналы токсичности, '
-        'не клинические вероятности. Bioavailability_Ma — оценка классификатора 0–1, не процент биодоступности. '
-        'Индивидуальная неопределённость не оценена. Показанные числа округлены; точные значения — в CSV/JSON и подсказках.</p>'
+        status = '; '.join(d['reasons']) if d['reasons'] else 'Pareto front' if d['front'] else 'Dominated by: ' + ', '.join(names[i] for i in d['dominators']) if d['dominators'] else 'Passed constraints; no objectives selected'
+        result.append('<tr>' + ''.join(f'<td>{h(v)}</td>' for v in [r['row_id'], r['name'], *[r['values'].get(k) if r['values'].get(k) is not None else 'missing' for k in metrics], status]) + '</tr>')
+    result.append('</table></div></section><section><h2>Pareto-front candidate structures</h2>'
+        '<p>Brief dossier for each candidate. DILI, ClinTox, hERG and AMES are model toxicity signals, '
+        'not clinical probabilities. Bioavailability_Ma is a classifier score 0–1, not percent bioavailability. '
+        'Individual uncertainty was not estimated. Displayed values are rounded; exact values are in CSV/JSON and tooltips.</p>'
         '<style>.dossier-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px}'
         '.candidate-dossier{border:1px solid #d4dfd6;border-radius:12px;padding:18px;min-width:0;background:#fafcf8}'
         '.candidate-dossier h3{margin:0 0 12px;overflow-wrap:anywhere}.candidate-dossier img{display:block;margin:0 auto 12px;max-width:100%}'
@@ -343,7 +352,7 @@ def _html(document, rows, metrics):
         '.dossier-values small{display:block;font-weight:400}.candidate-dossier summary{cursor:pointer}</style><div class="dossier-grid">')
     for row in [r for r in rows if r['selection']['front']][:200]:
         result.append(_candidate_dossier(row))
-    result.append('</div><p>Полные структуры и исходные значения сохранены в selection.json; при фронте больше 200 строк здесь показаны первые 200.</p></section><details><summary>Протокол и происхождение</summary><pre>' + h(json.dumps(document, ensure_ascii=False, indent=2)) + '</pre></details></html>')
+    result.append('</div><p>Full structures and source values are saved in selection.json; if the front exceeds 200 rows, only the first 200 are shown here.</p></section><details><summary>Protocol and provenance</summary><pre>' + h(json.dumps(document, ensure_ascii=False, indent=2)) + '</pre></details></html>')
     return ''.join(result)
 
 
@@ -352,24 +361,24 @@ def _candidate_dossier(row):
     def metric(key, label, unit):
         value = row['values'].get(key)
         available = type(value) in (int, float) and math.isfinite(value)
-        display = format(value, '.6g') if available else 'нет значения'
-        exact = f'Точное значение: {value}' if available else 'Значение не рассчитано или недоступно'
+        display = format(value, '.6g') if available else 'missing'
+        exact = f'Exact value: {value}' if available else 'Value was not calculated or is unavailable'
         return f'<div><dt>{h(label)}<small>{h(unit)}</small></dt><dd data-endpoint="{h(key)}" title="{h(exact)}">{h(display)}</dd></div>'
-    html = [f'<article class="candidate-dossier" data-row-id="{h(row["row_id"])}"><h3>{h(row["name"])}</h3><small>Строка {h(row["row_id"])}</small>']
-    if row.get('image'): html.append(f'<img src="{h(row["image"])}" alt="Структура {h(row["name"])}">')
+    html = [f'<article class="candidate-dossier" data-row-id="{h(row["row_id"])}"><h3>{h(row["name"])}</h3><small>Row {h(row["row_id"])}</small>']
+    if row.get('image'): html.append(f'<img src="{h(row["image"])}" alt="Structure {h(row["name"])}">')
     html.append(f'<p><strong>SMILES</strong></p><pre class="dossier-smiles">{h(row["smiles"])}</pre><dl class="dossier-values">')
     html.extend(metric(*args) for args in [
-        ('docking_score','Оценка докинга','kcal/mol'),
-        ('DILI','DILI · повреждение печени','модельная оценка 0–1'),
-        ('ClinTox','ClinTox · клиническая токсичность','модельная оценка 0–1'),
-        ('Bioavailability_Ma','Bioavailability_Ma · биодоступность','модельная оценка 0–1, не %')])
+        ('docking_score','Docking score','kcal/mol'),
+        ('DILI','DILI · liver injury','model score 0–1'),
+        ('ClinTox','ClinTox · clinical toxicity','model score 0–1'),
+        ('Bioavailability_Ma','Bioavailability_Ma · bioavailability','model score 0–1, not a percentage')])
     html.append('</dl>')
     if any(k in row['values'] for k in ('hERG','AMES')):
-        html.append('<details><summary>Другие сигналы токсичности</summary><dl class="dossier-values">')
-        html.extend(metric(*args) for args in [('hERG','hERG · блокирование канала','модельная оценка 0–1'),
-            ('AMES','AMES · мутагенность','модельная оценка 0–1')])
+        html.append('<details><summary>Other toxicity signals</summary><dl class="dossier-values">')
+        html.extend(metric(*args) for args in [('hERG','hERG · channel blockade','model score 0–1'),
+            ('AMES','AMES · mutagenicity','model score 0–1')])
         html.append('</dl></details>')
-    statuses={'success':'рассчитан','prediction_failed':'ошибка расчёта','not_run':'не рассчитан','not_selected':'не выбран для расчёта','invalid_structure':'ошибка структуры'}
+    statuses={'success':'calculated','prediction_failed':'calculation failed','not_run':'not calculated','not_selected':'not selected for calculation','invalid_structure':'invalid structure'}
     html.append(f'<p><small>ADMET: {h(statuses.get(row.get("admet_status"),row.get("admet_status","unknown")))}</small></p></article>')
     return ''.join(html)
 
@@ -384,8 +393,8 @@ def _projection_svg(rows, metrics):
     ymin, ymax = min(r['values'][ykey] for r in points), max(r['values'][ykey] for r in points)
     if xmin == xmax: xmin, xmax = xmin - .5, xmax + .5
     if ymin == ymax: ymin, ymax = ymin - .5, ymax + .5
-    output = ['<section><h2>Проекция отбора</h2><p>Зелёный — фронт по всем целям CSV; серый — прошедшие ограничения, оранжевый — исключённые. Показаны исходные значения первых двух активных параметров. Это проекция, а не отдельный отбор по двум осям.</p>',
-              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 360" style="width:100%;max-width:850px" role="img" aria-label="Проекция отбора"><path d="M80 25V300H670" fill="none" stroke="#658575"/>']
+    output = ['<section><h2>Selection projection</h2><p>Green is the front across all CSV objectives; grey indicates feasible rows, orange indicates excluded rows. Source values of the first two active properties are shown. This is a projection, not a separate selection on two axes.</p>',
+              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 360" style="width:100%;max-width:850px" role="img" aria-label="Selection projection"><path d="M80 25V300H670" fill="none" stroke="#658575"/>']
     xx = lambda value: 80 + (value - xmin) / (xmax - xmin) * 570
     yy = lambda value: 300 - (value - ymin) / (ymax - ymin) * 260
     for i in range(5):
@@ -395,6 +404,6 @@ def _projection_svg(rows, metrics):
     for row in points:
         d = row['selection']
         color = '#be8635' if d['reasons'] else '#00846c' if d['front'] else '#95a79f'
-        title = escape(f'{row["name"]}, строка {row["row_id"]}; {xkey}={row["values"][xkey]}; {ykey}={row["values"][ykey]}')
+        title = escape(f'{row["name"]}, row {row["row_id"]}; {xkey}={row["values"][xkey]}; {ykey}={row["values"][ykey]}')
         output.append(f'<circle cx="{xx(row["values"][xkey])}" cy="{yy(row["values"][ykey])}" r="5" fill="{color}"><title>{title}</title></circle>')
     return ''.join(output) + '</svg></section>'

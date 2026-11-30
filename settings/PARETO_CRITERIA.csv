@@ -1,6 +1,6 @@
-﻿Параметр;Использование;Направление;Не ниже;Не выше;Цель от;Цель до;Пояснение
-docking_score;сравнивать;минимум;;-7.0;;;"Оценка докинга, kcal/mol. Меньше — предпочтительнее по этой цели; не экспериментальная активность."
-DILI;сравнивать;минимум;;0.5;;;Выход классификатора 0–1. Не клиническая вероятность. Граница 0.5 — пользовательский сценарий, не норматив.
-ClinTox;сравнивать;минимум;;0.5;;;"Clinical Toxicity: выход классификатора 0–1. Не частота клинических осложнений; граница 0.5 — пользовательский сценарий."
-Bioavailability_Ma;сравнивать;максимум;0.5;;;;Выход классификатора 0–1. Не процент биодоступности.
-hERG;сравнивать;минимум;;0.5;;;"Выход классификатора 0–1: сигнал блокады hERG. Не клиническая вероятность; граница 0.5 — пользовательский сценарий."
+﻿Parameter;Use;Direction;Minimum;Maximum;Target from;Target to;Notes
+docking_score;objective;min;;-7.0;;;"Docking score, kcal/mol. Lower is preferred for this objective; not experimental activity."
+DILI;objective;min;;0.5;;;Classifier score 0–1. Not a clinical probability. The 0.5 boundary is a user scenario, not a standard.
+ClinTox;objective;min;;0.5;;;"Clinical Toxicity: classifier score 0–1. Not a clinical complication rate; the 0.5 boundary is a user scenario."
+Bioavailability_Ma;objective;max;0.5;;;;Classifier score 0–1. Not percent bioavailability.
+hERG;objective;min;;0.5;;;"Classifier score 0–1: hERG blockade signal. Not a clinical probability; the 0.5 boundary is a user scenario."

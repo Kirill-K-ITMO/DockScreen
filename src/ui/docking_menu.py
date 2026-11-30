@@ -18,7 +18,7 @@ def parse_selection(text, size):
             indices.append(value)
     return indices
 
-def docking_menu(app, console):
+def docking_menu(app, console, *, library_path=None, source_metadata=None):
     proteins = [target['id'] for target in app.docker.get_targets()]
     if not proteins:
         raise ValueError("No receptors found in data/proteins")
@@ -28,11 +28,23 @@ def docking_menu(app, console):
     for name in selected:
         if app.docker.get_config(name) is None:
             raise ValueError(f"No configuration file for {name}")
-    path = app.project_root / "data" / "ligands.csv"
-    rows = read_ligand_rows(path, **csv_options(app.project_root,path)) if path.exists() else []
-    for i, (name, smiles) in enumerate(rows, 1):
-        console.print(f"{i}. {name}: {smiles}", markup=False, soft_wrap=True)
-    choice = console.input("SMILES: numbers, all, or write smiles: ").strip()
+    from pathlib import Path
+    path = Path(library_path) if library_path is not None else app.project_root / "data" / "ligands.csv"
+    source_ids=[]
+    if library_path is not None:
+        from src.qsar.csv_stream import CSVInput,file_sha
+        original_sha=file_sha(path)
+        with CSVInput(path,known_sha=original_sha) as source:
+            records=list(source.records())
+        rows=[(r['name'],r['smiles']) for r in records]
+        source_ids=[{'qsar_row_id':r['row_id'],'qsar_source_id':r['source_id'],'original_source_id':r.get('original_source_id','')} for r in records]
+        console.print(f'QSAR-selected library: {len(rows)} molecules. Original project ligand CSV is unchanged.',markup=False)
+        choice='all'
+    else:
+        rows = read_ligand_rows(path, **csv_options(app.project_root,path)) if path.exists() else []
+        for i, (name, smiles) in enumerate(rows, 1):
+            console.print(f"{i}. {name}: {smiles}", markup=False, soft_wrap=True)
+        choice = console.input("SMILES: numbers, all, or write smiles: ").strip()
     if choice.lower() in ("write smiles","ввести","ввод"):
         rows = []
         console.print("Enter one SMILES per line; an empty line finishes input. 0 = cancel.")
@@ -50,6 +62,7 @@ def docking_menu(app, console):
     if not rows:
         raise ValueError("No molecules selected")
     checked = [(name, molecule_identity(smi)[0]) for name, smi in rows]
+    if library_path is not None and file_sha(path)!=original_sha:raise ValueError('Docking selection CSV changed during setup')
     value = console.input("Exhaustiveness [configuration value, fallback 8]: ").strip()
     exhaustiveness = int(value) if value else None
     from src.docking.vina import validate_timeout
@@ -57,7 +70,7 @@ def docking_menu(app, console):
     workers = int(console.input("Concurrent jobs [4], within the CPU budget: ").strip() or 4)
     if workers < 1 or (exhaustiveness is not None and exhaustiveness < 1):
         raise ValueError("Exhaustiveness and the job count must be positive")
-    force = console.input("Overwrite docking results? (yes/no): ").strip().lower() in ("да", "yes", "y", "д")
+    force = console.input("Overwrite docking results? [y/N]: ").strip().lower() in ("да", "yes", "y", "д")
     from src.core.preflight import check_run, display
     readiness = check_run(app.project_root, proteins=selected, rows=checked,
                           exhaustiveness=exhaustiveness, num_workers=workers, docker=app.docker)
@@ -65,7 +78,7 @@ def docking_menu(app, console):
     if not readiness.ready:
         return
     console.print(f"Molecules: {len(checked)}; receptors: {len(selected)}; pairs: {len(checked)*len(selected)}")
-    if console.input("Start docking? (yes/no): ").strip().lower() not in ("да", "yes", "y", "д"):
+    if console.input("Start docking? [y/N]: ").strip().lower() not in ("да", "yes", "y", "д"):
         return
     app.docker.timeout = timeout
     from src.ui.progress import WorkProgress
@@ -85,11 +98,13 @@ def docking_menu(app, console):
             used_labels.add(label)
             original_smiles = rows[i - 1][1]
             entry = {'row_id': i, 'label': label, 'name': name, 'smiles': original_smiles}
+            if source_ids:entry.update(source_ids[i-1])
             try:
                 record = app.converter.prepare_cached(smiles)
                 prepared[label] = record["path"]
                 selected_smiles[label] = original_smiles
                 selected_metadata[label] = {"input_name": name, "selection_row_id": i}
+                if source_ids:selected_metadata[label].update(source_ids[i-1])
                 entry.update(status='prepared', preparation=record)
             except Exception as error:
                 failures.append((name, str(error)))
@@ -103,7 +118,7 @@ def docking_menu(app, console):
         raise ValueError("No prepared ligands")
     exp_id = app.database.add_experiment(name=f"Docking {len(prepared)}x{len(selected)}",
         user_params={"exhaustiveness":exhaustiveness,"timeout":timeout,"workers":workers,"proteins":selected,
-                     "molecules":checked}, description="Unified docking workflow")
+                     "molecules":checked,"qsar_selection":source_metadata}, description="Unified docking workflow")
     results = app.docker.run_docking(proteins=selected, ligand_paths=prepared,
         exhaustiveness=exhaustiveness, num_workers=workers, force=force)
     for name, proteins_data in results.items():
@@ -114,20 +129,26 @@ def docking_menu(app, console):
     from src.core.calculation_cache import atomic_json
     run = app.docker.last_batch_dir
     atomic_json(run / 'preparation.json', inputs)
+    if library_path is not None:
+        from src.qsar.csv_stream import snapshot
+        atomic_json(run/'qsar_selection.json',{'library_sha256':original_sha,**(source_metadata or {})})
+        # Persist the exact preselected CSV, not the project's data/ligands.csv.
+        if snapshot(path,run/'input.csv')!=original_sha:raise ValueError('Docking selection CSV changed during calculation')
     successful = sum(len(v) for v in results.values())
     atomic_json(run / 'summary.json', {'kind': 'interactive_docking', 'run_dir': str(run),
         'receptors': selected, 'input_rows': len(inputs), 'successful_pairs': successful,
         'failed_pairs': len(inputs) * len(selected) - successful,
         'exhaustiveness': exhaustiveness, 'timeout': timeout, 'workers': workers,
         'docking_statistics': app.docker.stats,
-        'input_note': 'Selected input rows saved before canonicalization; original CSV bytes not snapshotted.'})
+        'qsar_selection':source_metadata,
+        'input_note': 'Exact QSAR docking selection CSV snapshotted; original QSAR row IDs retained.' if library_path is not None else 'Selected input rows saved before canonicalization; original CSV bytes not snapshotted.'})
     from src.reporting.hits import export_hits
     export_hits(results, app.docker.last_batch_dir / 'hits', targets=selected)
     app._save_results_to_db(exp_id, results, exhaustiveness)
     app.database.finish_experiment(exp_id)
-    reports = console.input("Generate reports? (yes/no): ").strip().lower() in ("да", "yes", "y", "д")
+    reports = console.input("Generate reports? [y/N]: ").strip().lower() in ("да", "yes", "y", "д")
     admet = None
-    if console.input('Add ADMET predictions to the docking results? (yes/no, default no): ').strip().lower() in ('да','yes','y','д'):
+    if console.input('Add ADMET predictions to the docking results? [y/N]: ').strip().lower() in ('да','yes','y','д'):
         try:
             from src.admet.workflow import enrich_run
             from src.reporting.admet import report_context

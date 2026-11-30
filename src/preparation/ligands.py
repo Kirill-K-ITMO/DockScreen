@@ -347,7 +347,7 @@ class LigandConverter:
             return True
         
         if not confirm:
-            response = input(f"\nDelete {len(pdbqt_files)} ligand PDBQT files? (yes/no): ")
+            response = input(f"\nDelete {len(pdbqt_files)} ligand PDBQT files? [y/N]: ")
             if response.lower() not in ['да', 'yes', 'y', 'д']:
                 self.logger.info("Cleanup cancelled")
                 return False

@@ -95,3 +95,14 @@ metadata; no clinical reference database is redistributed. See [ADMET guide](doc
 Scientific citations for ADMET-AI, Chemprop, PyTorch, the upstream TDC datasets and
 SMAA are collected in [docs/references.md](docs/references.md#optional-admet-and-preference-analysis).
 These citations complement the license notices; they do not replace them.
+
+## Optional QSARtuna environment
+
+The development integration installs QSARtuna 4.0.1 from commit
+664f73e3a9f68aaf788ee6a92a4889778ddeaf84 into a separate environment. Its upstream
+package metadata declares Apache-2.0; [inspection details](licenses/qsartuna/README.md)
+record the inspected files and absence of a standalone upstream license file.
+The source archive does not bundle that environment or upstream source/weights.
+Computational dependency constraints and version snapshots are retained separately;
+dependencies keep their own notices. See [QSAR guide](docs/qsar.md) and
+[scientific references](docs/references.md#qsartuna-integration).

@@ -2,11 +2,11 @@
 
 DEFAULT_VISIBLE = ('DILI', 'ClinTox', 'Bioavailability_Ma')
 LABELS = {
-    'DILI': 'DILI — сигнал повреждения печени',
-    'ClinTox': 'ClinTox — клиническая токсичность, модель',
-    'Bioavailability_Ma': 'Bioavailability_Ma — биодоступность, модель',
-    'hERG': 'hERG — блокирование канала, модель',
-    'AMES': 'AMES — мутагенность, модель',
+    'DILI': 'DILI — liver injury signal',
+    'ClinTox': 'ClinTox — clinical toxicity model',
+    'Bioavailability_Ma': 'Bioavailability_Ma — bioavailability model',
+    'hERG': 'hERG — channel blockade model',
+    'AMES': 'AMES — mutagenicity model',
 }
 
 CSS = r'''
@@ -27,28 +27,28 @@ CSS = r'''
 
 HTML = r'''
 {% if admet is not none %}
-<nav class="report-tabs" role="tablist" aria-label="Раздел отчёта">
-  <button type="button" id="tab-docking" role="tab" aria-selected="true" aria-controls="report-table-panel" tabindex="0">Докинг</button>
+<nav class="report-tabs" role="tablist" aria-label="Report section">
+  <button type="button" id="tab-docking" role="tab" aria-selected="true" aria-controls="report-table-panel" tabindex="0">Docking</button>
   <button type="button" id="tab-admet" role="tab" aria-selected="false" aria-controls="report-table-panel" tabindex="-1">ADMET</button>
 </nav>
-<section class="admet-picker" id="admet-picker" hidden aria-label="Отображение ADMET">
-  <p><strong>Выберите, какие показатели показать рядом с оценками докинга.</strong> Это меняет только столбцы — значения и отбор Парето остаются прежними.</p>
+<section class="admet-picker" id="admet-picker" hidden aria-label="ADMET display">
+  <p><strong>Choose the properties to display next to docking scores.</strong> This only changes the columns; values and Pareto selection remain unchanged.</p>
   <p id="admet-visible-count" role="status" aria-live="polite"></p>
-  <details><summary>Выбрать показатели ADMET</summary>
-    <div class="admet-actions"><button type="button" id="admet-basic">DILI · ClinTox · Bioavailability</button><button type="button" id="admet-all">Показать все</button><button type="button" id="admet-none">Скрыть все</button></div>
-    <label for="admet-metric-search">Найти показатель</label><br><input type="search" id="admet-metric-search" placeholder="Название, ID или категория" autocomplete="off">
-    <p id="admet-no-matches" hidden>Подходящие показатели не найдены. Измените запрос.</p>
+  <details><summary>Choose ADMET properties</summary>
+    <div class="admet-actions"><button type="button" id="admet-basic">DILI · ClinTox · Bioavailability</button><button type="button" id="admet-all">Show all</button><button type="button" id="admet-none">Hide all</button></div>
+    <label for="admet-metric-search">Find a property</label><br><input type="search" id="admet-metric-search" placeholder="Name, ID or category" autocomplete="off">
+    <p id="admet-no-matches" hidden>No matching properties. Try another search.</p>
     <div class="admet-options" id="admet-options">
     {% for key in admet_picker_keys %}{% set meta = admet.endpoints[key] %}
       <label class="admet-choice"><input type="checkbox" data-admet-choice="{{ key }}" {% if key in admet_default_visible %}checked{% endif %}>
-        <span>{{ admet_labels.get(key, meta.get('name', key)) }}<small>{{ key }} · {{ meta.get('category', 'Другие') }} · {{ 'модельная оценка 0–1' if meta.get('type') == 'classification' else meta.get('units', 'единицы не указаны') }}</small></span>
+        <span>{{ admet_labels.get(key, meta.get('name', key)) }}<small>{{ key }} · {{ meta.get('category', 'Other') }} · {{ 'model score 0–1' if meta.get('type') == 'classification' else meta.get('units', 'units not specified') }}</small></span>
       </label>
     {% endfor %}
     </div>
   </details>
-  <p class="admet-note">DILI, ClinTox и другие классификаторы — не клинические вероятности. Bioavailability_Ma — не процент биодоступности. Пропуск показан знаком «—». CSV содержит полный набор показателей независимо от выбора здесь.</p>
+  <p class="admet-note">DILI, ClinTox and other classifier outputs are not clinical probabilities. Bioavailability_Ma is not percent bioavailability. Missing values are shown as —. The CSV contains all properties regardless of this display selection.</p>
 </section>
-<noscript><p>Для вкладок нужен JavaScript. Все значения доступны в CSV.</p><style>[data-admet-key],[data-admet-status]{display:table-cell!important}</style></noscript>
+<noscript><p>Tabs require JavaScript. All values are available in the CSV.</p><style>[data-admet-key],[data-admet-status]{display:table-cell!important}</style></noscript>
 {% endif %}
 '''
 
@@ -68,7 +68,7 @@ JS = r'''
     cells.forEach(c=>c.hidden=mode!=='admet'||!selected.has(c.dataset.admetKey));
     statuses.forEach(c=>c.hidden=mode!=='admet');
     dockingOnly.forEach(c=>c.hidden=mode==='admet');
-    count.textContent=choices.length?`Показано показателей: ${selected.size} из ${choices.length}.`+(selected.size?'':' Выберите хотя бы один показатель; пока виден только статус ADMET.'):'Показатели ADMET недоступны. Подробности — в столбце статуса.';
+    count.textContent=choices.length?`Properties shown: ${selected.size} of ${choices.length}.`+(selected.size?'':' Choose at least one property; only the ADMET status is currently visible.'):'ADMET properties are unavailable. See the status column for details.';
   }
   function activate(next){
     mode=next;picker.hidden=mode!=='admet';

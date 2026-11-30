@@ -15,7 +15,7 @@ from src.core.settings_paths import run_settings_dir
 def analyze_imported_csv(root, run_dir, *, mode='pareto+smaa', python_executable=None,
                          criteria_path=None, target=None, batch_size=16, timeout=600):
     if mode not in ('admet', 'pareto', 'smaa', 'pareto+smaa'):
-        raise ValueError('Режим: admet / pareto / smaa / pareto+smaa')
+        raise ValueError('Mode: admet / pareto / smaa / pareto+smaa')
     root = Path(root).resolve()
     run = completed_run(root, run_dir)
     data = build_combined_data(root, run, include_images=False)
@@ -30,13 +30,13 @@ def analyze_imported_csv(root, run_dir, *, mode='pareto+smaa', python_executable
     reports = generate_run_reports(root, run)
     result = {'run_dir': str(run), 'admet': admet, 'reports': [str(p) for p in reports], 'pareto': None, 'smaa': None}
     if admet.get('error'):
-        raise RuntimeError(f'ADMET не завершён: {admet["error"]}. Импорт и доступные результаты сохранены: {run}')
+        raise RuntimeError(f'ADMET did not complete: {admet["error"]}. Import and available results are retained: {run}')
     if mode == 'admet': return result
     if criteria_path is None:
         # Fail closed if a required default endpoint is unavailable.
         data = build_combined_data(root, run, include_images=False)
         missing = {s['key'] for s in DEFAULT_PRESET} - set(data['endpoints'])
-        if missing: raise ValueError('Для полного набора отсутствуют параметры: ' + ', '.join(sorted(missing)))
+        if missing: raise ValueError('Parameters missing for the complete preset: ' + ', '.join(sorted(missing)))
         criteria = write_criteria_template(data, run_settings_dir(run) / 'PARETO_CRITERIA.csv')
         preset_id = DEFAULT_PRESET_ID
     else:
@@ -61,7 +61,7 @@ def analyze_imported_csv(root, run_dir, *, mode='pareto+smaa', python_executable
 def analyze_csv_report(root, path, **kwargs):
     mode = kwargs.get('mode', 'pareto+smaa')
     if mode not in ('admet', 'pareto', 'smaa', 'pareto+smaa'):
-        raise ValueError('Режим: admet / pareto / smaa / pareto+smaa')
+        raise ValueError('Mode: admet / pareto / smaa / pareto+smaa')
     run = import_docking_csv(root, path)
     print(f'CSV imported into new run: {run}', flush=True)
     return analyze_imported_csv(root, run, **kwargs)

@@ -87,8 +87,8 @@ def test_smaa_only_and_combined_html_keep_identical_numbers_ties_and_immutable_s
         assert all((folder / name).is_file() for name in result['documents'].values())
     combined_html = Path(combined['report_html']).read_text(encoding='utf-8')
     standalone_html = Path(standalone['report_html']).read_text(encoding='utf-8')
-    assert '<th>Статус Парето</th>' in combined_html
-    assert '<th>Статус Парето</th>' not in standalone_html
+    assert '<th>Pareto status</th>' in combined_html
+    assert '<th>Pareto status</th>' not in standalone_html
     assert all(path.read_bytes() == content for path, content in before.items())
 
 
@@ -117,7 +117,7 @@ def test_empty_feasible_smaa_html_is_complete_and_does_not_invent_a_winner(analy
     assert all(r['smaa'] is None and r['exclusion_reasons'] for r in doc['rows'])
     html = Path(result['report_html']).read_text(encoding='utf-8')
     assert 'SMAA' in html
-    assert 'пуст' in html.lower() or 'нет допустим' in html.lower()
+    assert 'feasible set is empty' in html.lower()
 
 
 def test_result_zip_keeps_nested_named_html_csv_and_document_index(analysis_input):

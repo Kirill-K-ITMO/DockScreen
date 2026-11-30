@@ -23,6 +23,29 @@ def main():
     modes.add_argument('--csv-import',type=Path,help='Import a DockScreen docking CSV into a new saved run; no predictions')
     modes.add_argument('--csv-analyze',type=Path,help='Import DockScreen docking CSV and calculate local ADMET / Pareto / SMAA')
     modes.add_argument('--csv-analysis-menu',action='store_true',help='Analyze a saved DockScreen CSV report')
+    modes.add_argument('--qsar-template', type=Path, help='Create a QSAR training-settings JSON; no computation')
+    modes.add_argument('--qsar-prepare', type=Path, help='Prepare a training CSV with explicit activity endpoint and units')
+    modes.add_argument('--qsar-train', type=Path, help='Train/compare QSARtuna models on a prepared run')
+    modes.add_argument('--qsar-select', type=Path, help='Commit a model choice, then evaluate its held-out test')
+    modes.add_argument('--qsar-screen', type=Path, help='Predict a library with a saved trusted model; no docking/ADMET')
+    modes.add_argument('--qsar-menu', action='store_true', help='QSARtuna training, selection and saved-model screening')
+    parser.add_argument('--qsar-settings', type=Path)
+    parser.add_argument('--qsar-task', choices=['regression','classification'], help='Task for --qsar-template; other actions read the saved settings')
+    parser.add_argument('--qsar-model', type=Path, help='Saved DockScreen QSAR model bundle directory')
+    parser.add_argument('--qsar-model-id', help='Successful model ID from comparison.csv; default recommended')
+    parser.add_argument('--qsar-python', type=Path, help='Separate QSAR interpreter; default .venv-qsar')
+    parser.add_argument('--qsar-timeout', type=float, default=0, help='Optional QSAR deadline in seconds; default 0 disables automatic timeout')
+    parser.add_argument('--qsar-resume', action='store_true', help='With --qsar-train: reuse verified completed families from an interrupted attempt')
+    parser.add_argument('--qsar-batch-size', type=int, default=512, help='Library screening batch size, 16..4096; no CSV size/row limit')
+    parser.add_argument('--qsar-trust-model', action='store_true', help='Explicitly accept trusted serialized model code')
+    parser.add_argument('--qsar-smiles-column', default='smiles')
+    parser.add_argument('--qsar-name-column', default='name', help='Name column; - means no name column')
+    parser.add_argument('--qsar-id-column')
+    parser.add_argument('--qsar-delimiter', choices=[',',';','tab'], default=',')
+    parser.add_argument('--qsar-threshold', type=float)
+    parser.add_argument('--qsar-threshold-direction', choices=['min','max'])
+    parser.add_argument('--qsar-top', type=int)
+    parser.add_argument('--qsar-rank-direction', choices=['min','max'])
     parser.add_argument('--csv-analysis-mode',choices=['admet','pareto','smaa','pareto+smaa'],default='pareto+smaa')
     parser.add_argument('--smaa-only',action='store_true',help='With --smaa-run, generate only the SMAA report (all feasible candidates)')
     parser.add_argument('--smaa-settings',type=Path,help='SMAA scales/preferences JSON path')
@@ -64,6 +87,9 @@ def main():
         return 1
     app=None
     try:
+        from src.qsar.interface import requested, dispatch
+        if requested(args):
+            return dispatch(args, root)
         import math
         from src.core.cpu_budget import configure_project_cpu,project_budget,positive
         positive(args.workers,'workers')
@@ -120,7 +146,7 @@ def main():
             if args.smaa_template:
                 path = create_smaa_template(root, selected, args.pareto_criteria, args.smaa_settings,
                                             target=args.pareto_target, protocol_id=args.pareto_protocol)
-                print(f'Шаблон шкал SMAA: {path}. Границы получены до ограничений; проверьте JSON и выполните отдельный --smaa-run.')
+                print(f'SMAA scale template: {path}. Bounds were derived before constraints; review the JSON and run --smaa-run separately.')
             else:
                 print(WARNING)
                 result = run_smaa(root, selected, args.pareto_criteria, args.smaa_settings,
@@ -251,7 +277,7 @@ def main():
         app.run()
         return 0
     except KeyboardInterrupt:
-        print('Прервано. Незавершённый SMAA не опубликован как успешный. Сохранённые результаты расчётов сохранены.')
+        print('Interrupted. Incomplete SMAA was not published as successful. Previously saved calculation results are retained.')
         return 130
     except Exception as error:
         print(f'Error: {error}')

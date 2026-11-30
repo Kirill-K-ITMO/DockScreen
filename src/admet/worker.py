@@ -72,13 +72,19 @@ def write_progress(path, stage, *, completed=None, total=None, failed=0):
     os.replace(temporary,path)
 
 
-def predict(request, provenance, progress_path=None):
-    write_progress(progress_path,'loading_models')
+def load_model():
     import torch
     torch.set_num_threads(1)
     from admet_ai import ADMETModel
     model = ADMETModel(drugbank_path=None, num_workers=0)
     model.device = 'cpu'
+    return model
+
+
+def predict(request, provenance, progress_path=None, *, model=None):
+    if model is None:
+        write_progress(progress_path,'loading_models')
+        model = load_model()
     output = {}
     smiles = request['smiles']
     size = request['batch_size']
@@ -113,6 +119,32 @@ def predict(request, provenance, progress_path=None):
     return {**provenance, 'predictions': output}
 
 
+def predict_file(request, provenance, progress_path=None):
+    """One model load; bounded batches and complete per-structure output on disk."""
+    size=request['batch_size']
+    if type(size) is not int or not 1<=size<=4096:raise ValueError('Invalid ADMET batch size')
+    write_progress(progress_path,'loading_models')
+    model=load_model();completed=failures=0;batch=[]
+    with Path(request['input_file']).open(encoding='utf-8') as source,Path(request['output_file']).open('x',encoding='utf-8') as destination:
+        def flush():
+            nonlocal completed,failures
+            predictions=predict({'smiles':batch,'batch_size':size},provenance,model=model)['predictions']
+            for smiles in batch:
+                item=predictions[smiles]
+                destination.write(json.dumps({'smiles':smiles,**item},ensure_ascii=False,allow_nan=False)+'\n')
+                failures+=item['status']!='success'
+            completed+=len(batch);destination.flush()
+            write_progress(progress_path,'predicting',completed=completed,total=request['row_count'],failed=failures)
+            batch.clear()
+        for line in source:
+            batch.append(json.loads(line)['smiles'])
+            if len(batch)==size:flush()
+        if batch:flush()
+    if completed!=request['row_count']:raise ValueError('ADMET input count changed')
+    write_progress(progress_path,'complete',completed=completed,total=completed,failed=failures)
+    return {**provenance,'predicted_structures':completed,'failed_structures':failures}
+
+
 def main():
     request_path, response_path = map(Path, sys.argv[1:3])
     request = json.loads(request_path.read_text(encoding='utf-8'))
@@ -122,11 +154,11 @@ def main():
         provenance = probe()
         if provenance['metadata']['version'] != '2.0.1':
             raise RuntimeError('This integration requires admet-ai==2.0.1; other versions need verification')
-        if request.get('action') == 'predict':
+        if request.get('action') in ('predict','predict_file'):
             expected = request['provenance']
             if provenance != expected:
                 raise RuntimeError('ADMET environment/model provenance changed since probe; rerun enrichment')
-            result = predict(request, provenance, progress_path)
+            result = (predict_file if request['action']=='predict_file' else predict)(request, provenance, progress_path)
         else:
             result = provenance
     except Exception as error:

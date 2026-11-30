@@ -78,7 +78,7 @@ class DockScreenApp:
         pool=project_budget(self.project_root)
         console.print(f"\n[bold cyan]{APP_NAME} - main menu[/bold cyan]")
         console.print(f"CPU budget: {pool.total}; maximum threads per Vina job: {pool.per_job}")
-        groups=[('Screening',[(1,'Docking'),(2,'SMILES to PDBQT'),(3,'Ligand list')]),
+        groups=[('Screening',[(1,'Docking'),(2,'SMILES to PDBQT'),(3,'Ligand list'), (18,'QSARtuna training / model screening')]),
                 ('Results',[(4,'HTML/CSV reports'),(5,'Statistics'),(6,'Export ZIP'),
                             (7,'Experiment history'),(8,'Database report'),(14,'Local ADMET / HTML report'),
                             (15,'Pareto selection from CSV'), (16,'SMAA / Pareto + SMAA / HTML'),
@@ -90,6 +90,12 @@ class DockScreenApp:
             for number,label in items:
                 console.print(f'  {number:>2}  {label}')
         console.print('   0  Exit')
+
+    def qsar(self):
+        from src.qsar.interface import menu
+        from src.ui.docking_menu import docking_menu
+        menu(self.project_root, console,docking_callback=lambda library,provenance:
+             docking_menu(self,console,library_path=library,source_metadata=provenance))
 
     def admet_report(self):
         """Enrich a saved screening run without repeating docking."""
@@ -169,7 +175,7 @@ class DockScreenApp:
             console.print("[dim]  Create data/ligands.csv with name and smiles columns[/dim]")
             return
         
-        force_option = console.input("\n[cyan]Overwrite existing PDBQT files? (yes/no, default no):[/cyan] ").strip().lower()
+        force_option = console.input("\n[cyan]Overwrite existing PDBQT files? [y/N]:[/cyan] ").strip().lower()
         force = force_option in ['да', 'yes', 'y', 'д']
         
         stats=self.converter.convert_from_csv(force=force)
@@ -330,7 +336,7 @@ class DockScreenApp:
         console.print("[dim]Export one run: reports, hits, metadata and referenced poses. No database or calculation cache.[/dim]")
         run_name = console.input("[cyan]Run directory (Enter = latest completed run):[/cyan] ").strip()
         run_dir = Path(run_name) if run_name else None
-        include_logs = console.input("\n[cyan]Include this run's logs? (yes/no):[/cyan] ").strip().lower() in ['да', 'yes', 'y', 'д']
+        include_logs = console.input("\n[cyan]Include this run's logs? [y/N]:[/cyan] ").strip().lower() in ['да', 'yes', 'y', 'д']
         
         output_name = console.input("[cyan]ZIP filename (Enter = automatic):[/cyan] ").strip()
         output_file = Path(output_name) if output_name else None
@@ -342,7 +348,7 @@ class DockScreenApp:
                 import zipfile
                 if (candidate.suffix.lower() == '.zip' and not candidate.is_symlink()
                         and candidate.is_file() and zipfile.is_zipfile(candidate)):
-                    overwrite = console.input('[cyan]Replace this existing ZIP? (yes/no):[/cyan] ').strip().lower() in ['да','yes','y','д']
+                    overwrite = console.input('[cyan]Replace this existing ZIP? [y/N]:[/cyan] ').strip().lower() in ['да','yes','y','д']
                     if not overwrite:
                         print_info('Export cancelled. Choose a different ZIP filename to keep both archives.')
                         return
@@ -498,7 +504,7 @@ class DockScreenApp:
                  '7':self.view_db_experiments,'8':self.generate_db_report,
                  '9':self.check_readiness,'10':self.configure_cpu,'11':self.cache_statistics,
                  '12':self.clear_cache,'13':self.project_status,'14':self.admet_report,'15':self.pareto_csv,
-                 '16':self.smaa_preferences,'17':self.csv_analysis}
+                 '16':self.smaa_preferences,'17':self.csv_analysis,'18':self.qsar}
         while True:
             self.show_menu()
             choice=console.input('Your choice: ').strip()

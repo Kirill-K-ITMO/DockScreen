@@ -1,12 +1,14 @@
-# DockScreen 0.3.0
+# DockScreen 0.5.1
 
 ![DockScreen](assets/dockscreen-logo.svg)
 
 [Русская инструкция](README_RU.md)
 
+Version **0.5.1** includes optional QSARtuna training and library screening. Packaged downloads are available through [GitHub Releases](https://github.com/Kirill-K-ITMO/DockScreen/releases); installation from a release or a source checkout is described below.
+
 DockScreen helps you prepare small molecules, dock them to prepared proteins, and explore the resulting candidates. Start with the numbered terminal menu; commands for repeatable runs are included below.
 
-The four steps answer different questions:
+The tools answer different questions:
 
 | Step | What it does | What you get |
 |---|---|---|
@@ -14,12 +16,13 @@ The four steps answer different questions:
 | ADMET, optional | Predicts selected absorption, distribution, metabolism, excretion and toxicity properties from SMILES | Model scores and predicted properties |
 | Pareto, optional | Applies your limits, then removes a candidate if another is at least as good in every objective and better in at least one | A front and reasons for every exclusion |
 | SMAA, optional | Repeats ranking with many possible preference weights | How often each candidate occupies each rank or enters your top-N |
+| QSAR, optional | Learns quantitative activity or active/inactive labels from your data, then screens a separate library | Compared models, activity predictions or classifier scores |
 
 These are computational decision aids. They do not establish measured activity, selectivity, clinical safety or a successful drug.
 
 ## 1. Install and open
 
-Get the stable version from [GitHub Releases](https://github.com/Kirill-K-ITMO/DockScreen/releases/tag/v0.3.0).
+Download **0.5.1** from [GitHub Releases](https://github.com/Kirill-K-ITMO/DockScreen/releases/tag/v0.5.1).
 For Windows, the archive with Vina is the simplest option. Git is only needed
 for the optional clone method below. Python and Python dependencies are installed
 separately; they are not bundled in either archive.
@@ -27,16 +30,16 @@ separately; they are not bundled in either archive.
 ### Windows: download a release
 
 1. Install **Python 3.12, 64-bit**, with the **Python launcher** from [python.org](https://www.python.org/downloads/windows/). In PowerShell, check that `py -3.12 --version` prints Python 3.12.
-2. On the release page, expand **Assets** and download **`DockScreen_0.3.0-Windows-with-Vina.zip`**. It includes the tested Vina executable. The `DockScreen_0.3.0-source.zip` and GitHub's **Source code** archives contain source files and require Vina separately.
+2. On the release page, expand **Assets** and download **`DockScreen_0.5.1-Windows-with-Vina.zip`**. It includes the tested Vina executable. The `DockScreen_0.5.1-source.zip` and GitHub's **Source code** archives contain source files and require Vina separately.
 3. Extract the archive into a writable folder and open the extracted **`DockScreen`** folder containing `INSTALL.cmd` and `main.py`. Do not launch from inside the ZIP.
-4. Run **INSTALL.cmd** and wait for completion. Internet access is needed to download dependencies. The installer creates `.venv` for docking and analysis. Answer `y` to include optional ADMET in a separate `.venv-admet`, or press Enter to keep docking alone.
+4. Run **INSTALL.cmd** and wait for completion. Internet access is needed to download dependencies. The installer creates `.venv` for docking and analysis. It separately asks about optional ADMET (`.venv-admet`) and QSARtuna (`.venv-qsar`); answer `y` to include each, or Enter to skip it.
 5. Run **CHECK.cmd**. Once the readiness check succeeds, run **START.cmd**. Enter a menu number and press Enter; enter `0` to exit.
 
 The release also provides **`SHA256SUMS.txt`**. You can compare a downloaded archive
 with its listed SHA-256 using PowerShell:
 
 ```powershell
-Get-FileHash .\DockScreen_0.3.0-Windows-with-Vina.zip -Algorithm SHA256
+Get-FileHash .\DockScreen_0.5.1-Windows-with-Vina.zip -Algorithm SHA256
 ```
 
 <details>
@@ -45,11 +48,11 @@ Get-FileHash .\DockScreen_0.3.0-Windows-with-Vina.zip -Algorithm SHA256
 With Git installed, open a terminal in the folder where you want to keep DockScreen:
 
 ```bash
-git clone --branch v0.3.0 --depth 1 https://github.com/Kirill-K-ITMO/DockScreen.git DockScreen
+git clone --branch v0.5.1 --depth 1 https://github.com/Kirill-K-ITMO/DockScreen.git DockScreen
 cd DockScreen
 ```
 
-This selects the fixed **v0.3.0** release, rather than a changing development branch.
+This selects the fixed **v0.5.1** release. The tag becomes available when the release is published.
 Without Git, download the release's **Source code (zip)** and extract it; then open
 the folder containing `main.py`. A source checkout does not contain Vina or Python
 environments.
@@ -86,31 +89,47 @@ python3.12 scripts/install.py --interactive
 ```
 
 Run the last command once the readiness check succeeds. The `.cmd` launchers are
-for Windows. Choose optional ADMET during installation when needed; it is not
-required for docking.
+for Windows. Choose optional ADMET and/or QSARtuna during installation when needed;
+neither is required for docking.
 
 </details>
 
-All dependency pins are in **pyproject.toml**, in the `docking`, `admet` and `test`
-groups. The installer reads this single list. Docking and ADMET intentionally use
+Docking/ADMET dependency pins are in **pyproject.toml**, in the `docking`, `admet` and `test`
+groups. The installer reads this list; optional QSARtuna has a separate pinned environment profile. Docking and ADMET intentionally use
 separate environments because their dependency versions differ. Do not combine
 the groups into one environment. A `pip install dockscreen` installation is not
-part of release 0.3.0; use one of the GitHub methods above.
+part of release 0.5.1; use one of the GitHub methods above.
+
+To install all components, one command is enough:
+
+```powershell
+.\INSTALL.cmd --all
+```
+
+Or use `py -3.12 scripts/install.py --all`. Add `--dry-run` to inspect the plan
+without downloads or changes. `--admet` and `--qsar` select individual optional
+components; the main application is always installed. Matching existing local
+environments are checked and retained. Different versions require an explicit
+`--update-existing`; shared/linked environments are rejected. Run `START.cmd`
+after installation. Vina is included in the Windows-with-Vina archive; the
+source-only archive still requires a separately configured Vina executable.
 
 ## 2. Find your files
 
 ```text
-DockScreen-0.3.0/
+DockScreen/
   START.cmd                  open the menu
   INSTALL.cmd                install the environments
   CHECK.cmd                  check the setup
-  pyproject.toml             one dependency list
+  pyproject.toml             docking/ADMET dependency groups
   settings/
     app_settings.json        Vina executable path
     cpu_settings.json        CPU allocation
     ligand_import.json       optional custom molecule-CSV mapping
     PARETO_CRITERIA.csv      your editable Pareto criteria
     PARETO_PARAMETERS.csv    available-parameter catalogue, created when needed
+    screening_workflow.json  ADMET pre-filter and QSAR-to-docking defaults
+    qsartuna_environment.json pinned QSAR environment profile
     receptors/
       JAK1_3EYG.txt          receptor box/settings
       JAK2_6BBV.txt
@@ -211,18 +230,18 @@ The default scenario **user-default-v3** is:
 
 These are editable screening choices, not clinical standards. Equality passes. A missing active value excludes the row with a reason. **Zero acceptable candidates is a valid result**: inspect the reasons or deliberately revise your criteria; the program does not silently loosen them. A run of the bundled 40-molecule example can produce an empty set under these five limits.
 
-The criteria CSV uses these Russian values in both language versions:
+New criteria CSV templates use English headings and values. Older Russian CSV settings remain supported:
 
 | Column | What to enter |
 |---|---|
-| Параметр | Exact ID, for example `DILI` |
-| Использование | `сравнивать` = objective; `ограничение` = filter only; `не учитывать` = ignore |
-| Направление | `минимум`, `максимум`, or `диапазон` for an objective |
-| Не ниже / Не выше | Inclusive lower / upper limits; blank means no limit |
-| Цель от / Цель до | Desired interval for `диапазон`; distance is zero inside it |
-| Пояснение | A note; it does not change calculation |
+| Parameter | Exact ID, for example `DILI` |
+| Use | `objective` = optimize; `constraint` = filter only; `display` = ignore |
+| Direction | `min`, `max`, or `range` for an objective |
+| Minimum / Maximum | Inclusive lower / upper limits; blank means no limit |
+| Target from / Target to | Desired interval for `range`; distance is zero inside it |
+| Notes | A note; it does not change calculation |
 
-For Bioavailability_Ma ≥0.5, enter `0.5` in **Не ниже**. For hERG ≤0.5, enter `0.5` in **Не выше**. For docking ≤−7, enter `-7` in **Не выше**. Do not put a threshold into the desired-interval columns.
+For Bioavailability_Ma ≥0.5, enter `0.5` in **Minimum**. For hERG ≤0.5, enter `0.5` in **Maximum**. For docking ≤−7, enter `-7` in **Maximum**. Do not put a threshold into the desired-interval columns.
 
 The generated delimiter is `;`. If Excel puts everything into one column, import “From Text/CSV”, select UTF-8 and semicolon. Keep the parameter IDs unchanged. To add another parameter, copy its row from the catalogue. Repeated IDs are rejected.
 
@@ -255,6 +274,58 @@ This accepts DockScreen's native report CSV, not arbitrary spreadsheets: `name`,
 Keep `report.csv.notes.json` next to `report.csv`. The checksum-bound marker permits reversible decoding of protected text. A mismatch is rejected. Without it, text is preserved literally, including apostrophes that may affect SMILES. A checksum does not authenticate the author of a file.
 
 Automatic SMAA in item 17 announces and saves observed fixed scales, alpha=1, 10000 scenarios, seed=42 and top-N=10. To inspect scales first, use **import only** through CLI, then items 14, 15 and 16 separately.
+
+## Optional QSARtuna training and screening
+
+Choose **18 — QSARtuna training / model screening**. Train regression or classification
+models on your own activity CSV, compare nested-validation results, choose a model,
+and separately screen a library. Saved-model screening does not repeat training.
+
+If QSARtuna was skipped during installation, add its separate environment:
+
+```powershell
+py -3.12 scripts/install.py --qsar
+```
+
+The same `INSTALL.cmd` wizard can include QSARtuna, or use `INSTALL.cmd --all`
+for docking + ADMET + QSARtuna. No separate QSAR installation step is required.
+
+Menu **18 → 6** guides you through task, column mapping, endpoint/units or class labels, model subset, preparation,
+training, selection and an optional library. Menu **18 → 5** uses a saved model.
+For saved-model screening, enter the complete model bundle directory ending in
+`qsar/models-.../MODEL_ID/model`, as printed after selection, rather than the training run directory.
+Docking and ADMET are separate actions. Regression predicts activity values;
+classification predicts active/inactive with a model score, without independently
+calibrated experimental probabilities. Three columns `name,smiles,activity` suffice:
+row IDs are assigned automatically. Class proportions are preserved in grouped
+train/test and CV splits, subject to indivisible groups and rounding.
+Threshold/top-N filtering is explicit; invalid rows remain visible.
+
+See [QSAR setup, data policies and CLI examples](docs/qsar.md) for details, model
+loading precautions and the exact nested-CV protocol. Eight regressors and eight
+classifiers are available, including CatBoost, XGBoost, SVC and Chemprop.
+Select molecular feature sets as well as models. RF searches up to 2000 trees.
+The terminal shows a rotating abstract molecule with one changing status line.
+Library screening streams CSV data in batches, without a file-size/row-count cap;
+all rows and errors are retained. Training retains its 10000-row limit.
+QSAR has no automatic time limit. To resume an interrupted training run, use
+**18 → 3** with the same run folder and confirm reuse of verified completed models,
+or pass `--qsar-train RUN --qsar-resume`. Unfinished model families restart.
+There is no custom ensemble or applicability-domain claim.
+
+In **0.5.1**, after choosing a screening library you can optionally apply ADMET
+filters: Bioavailability_Ma ≥ **0.30**, DILI ≤ **0.85**, ClinTox ≤ **0.85**.
+Each limit is optional and editable. These are model scores, not percentages or
+clinical safety guarantees. The original CSV stays unchanged; a full audit and
+a filtered library are saved separately. These defaults do not change Pareto settings.
+
+After QSAR, a table counts predictions in consecutive score intervals. Choose
+**1 — Prepare docking** or **0 — Return to main menu**. The initial classifier
+threshold for docking is **0.75**; the program shows the molecule count before
+confirmation and opens the usual receptor/configuration setup. For regression,
+choose a threshold in the model's units and its direction. Earlier threshold/top-N
+selections remain in effect. **18 → 7** reopens saved screening results to choose
+a docking subset without repeating ADMET, QSAR or training.
 
 ## HTML and readable document names
 

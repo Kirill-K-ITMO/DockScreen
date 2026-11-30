@@ -15,10 +15,10 @@ def test_dossier_keeps_raw_smiles_zero_missing_and_safe_text():
     text=_candidate_dossier(row)
     assert '<script>bad()' not in text and '&lt;script&gt;' in text
     assert 'C&quot;&lt;x&gt;&amp;N' in text
-    assert 'data-endpoint="DILI" title="Точное значение: 0.0">0<' in text
-    assert 'data-endpoint="ClinTox" title="Значение не рассчитано или недоступно">нет значения<' in text
-    assert 'Точное значение: 0.34567891' in text
-    assert 'не %' in text and 'Другие сигналы токсичности' in text
+    assert 'data-endpoint="DILI" title="Exact value: 0.0">0<' in text
+    assert 'data-endpoint="ClinTox" title="Value was not calculated or is unavailable">missing<' in text
+    assert 'Exact value: 0.34567891' in text
+    assert 'not a percentage' in text and 'Other toxicity signals' in text
 
 
 def test_only_front_receives_dossiers_and_selection_is_not_changed():
@@ -31,8 +31,8 @@ def test_only_front_receives_dossiers_and_selection_is_not_changed():
     text=_html(doc,[a,b],['docking_score'])
     assert text.count('class="candidate-dossier"')==1 and 'data-row-id="1"' in text
     assert 'data-row-id="2"' not in text
-    assert 'DILI · повреждение печени' in text and 'ClinTox · клиническая токсичность' in text
-    assert 'не клинические вероятности' in text
+    assert 'DILI · liver injury' in text and 'ClinTox · clinical toxicity' in text
+    assert 'not clinical probabilities' in text
     assert decision=={'front':True,'dominators':[],'reasons':[]}
     assert '<input' not in text and '<select' not in text
 

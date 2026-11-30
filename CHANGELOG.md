@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.1 — prepared 2026-11-30
+
+- English application text throughout menus, validation errors, generated HTML reports, summaries, tooltips, ADMET tabs and Pareto/SMAA explanations.
+- English Pareto criteria templates and parameter catalogue; legacy Russian headers, roles and directions remain accepted as input.
+- Preserve user-authored names, notes, saved data and existing report files. Numerical analysis and selection rules are unchanged.
+
+## 0.5.0 — development changes included in 0.5.1
+
+- Optional ADMET-AI filtering before QSAR library screening: independent inclusive Bioavailability_Ma/DILI/ClinTox limits, full per-row property audit, reusable cache and a separate filtered CSV.
+- Saved QSAR score distributions with continuous nonoverlapping bins; optional, confirmed docking handoff through the existing receptor/configuration workflow. Saved screenings can be reopened without inference.
+- Preserve original library IDs, filter settings and provenance in result exports. Class labels retain the model's saved decision threshold independently of selection filters.
+- Standardize terminal confirmation labels to y/n; full yes/no responses remain accepted.
+
+- Disable the implicit one-hour QSAR timeout; allow explicit reuse of verified completed model families in a new training attempt without changing the interrupted attempt or evaluating the held-out test.
+
+- Rotating ASCII molecule and one live QSAR status line; verbose backend output remains in logs.
+- Random Forest search up to 2000 trees; nested selection of ECFP/radius-3/count/MACCS/RDKit2D feature sets with fold-local preprocessing.
+- CatBoost/XGBoost/Chemprop classifiers and regressors plus SVC; grouped SVC calibration and explicit Chemprop internal validation.
+- Streaming CSV screening without the former 64 MiB / 100000-row limits, disk-backed row audit, persistent model worker, global top-N and streaming ZIP export.
+
+- Fix Windows sharing violations during QSAR progress updates: bounded atomic-write retries and nonfatal indicator failures; model/result writes remain mandatory.
+
+- One installer for docking, ADMET and QSARtuna: interactive component selection, --qsar/--all options, upfront destination/profile checks and reuse of matching local environments.
+
+- Binary QSAR classification with explicit labels, grouped stratified train/test and nested CV; class counts/proportions are saved.
+- User-selected model pools: five upstream regressors and four classifiers, task-specific metrics, saved classifier screening and automatic row IDs for three-column CSV input.
+
+- Optional QSARtuna 4.0.1 training in a separate pinned environment.
+- Explicit activity endpoint/units, duplicate/censoring policies and per-row preparation audit.
+- Fixed grouped nested validation for Random Forest/Ridge, comparison and committed choice before held-out test evaluation.
+- Versioned saved-model bundles, separate trusted-model library screening, explicit threshold/top-N and CSV/JSON/ZIP outputs.
+- CLI and terminal menu 18; regression values are not activity probabilities. No automatic docking/ADMET or train+test refit.
+- No reference compounds, metabolism, custom ensemble, GUI or interactive HTML in this stage.
+
 ## 0.3.0 — prepared 2026-11-19
 
 ### Added

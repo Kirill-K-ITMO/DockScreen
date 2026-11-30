@@ -83,6 +83,7 @@ def test_source_release_does_not_package_arbitrary_user_settings(tmp_path, monke
     for field in ['FILES', 'DOCUMENTS', 'ASSETS', 'DATA']:
         monkeypatch.setattr(release, field, [])
     for name in ['app_settings.json', 'cpu_settings.json', 'PARETO_CRITERIA.csv',
+                 'qsartuna_environment.json', 'qsartuna-lock-windows-py312.txt', 'screening_workflow.json',
                  'examples/ligand_import.json', 'receptors/JAK1_3EYG.txt', 'receptors/JAK2_6BBV.txt']:
         p = tmp_path / 'settings' / name
         p.parent.mkdir(parents=True, exist_ok=True)
