@@ -40,11 +40,11 @@ class ProjectUtils:
                               include_logs: bool = False, run_dir=None, overwrite: bool = False) -> Path:
         """Export one completed run, with compact provenance and optional poses.
 
-        No calculation cache, database, input/prepared trees or runtime is bundled.
+        No calculation cache, database or docking input/prepared trees are bundled.
+        QSAR exports include their auditable input snapshots and runtime records.
         If no run is available, export standalone legacy reports only.
         """
         import hashlib
-        import io
         import json
         import os
         import stat
@@ -76,7 +76,7 @@ class ProjectUtils:
 
         no_destination_links()
         protected = ('data', 'settings', 'src', 'docs', 'tests', 'scripts', 'assets', 'licenses',
-                     '.git', '.venv', '.calculation_cache', 'output/runs', 'output/inputs',
+                     '.git', '.venv', '.venv-admet', '.venv-qsar', '.calculation_cache', 'output/runs', 'output/inputs',
                      'output/prepared', 'output/docking_results', 'output/cache')
         if any(output_file.is_relative_to(root / directory) for directory in protected):
             raise ValueError('Archive destination is inside a protected project directory')
@@ -119,7 +119,7 @@ class ProjectUtils:
             if path.is_file():
                 if name in selected:
                     raise ValueError(f'Duplicate archive member: {name}')
-                selected[name] = (path.read_bytes(), str(path.resolve()))
+                selected[name] = (path, str(path.resolve()))
 
         def read_json(path):
             path = checked(path)
@@ -148,7 +148,7 @@ class ProjectUtils:
             results = read_json(chosen / 'results.json')
             if not isinstance(results, dict) or any(not isinstance(v, dict) for v in results.values()):
                 raise ValueError('Invalid results.json structure')
-            for filename in ('results.json', 'preparation.json', 'summary.json', 'outcomes.json', 'task_outcomes.json', 'statistics.json', 'admet.json'):
+            for filename in ('results.json', 'preparation.json', 'summary.json', 'outcomes.json', 'task_outcomes.json', 'statistics.json', 'admet.json', 'qsar_selection.json'):
                 path = chosen / filename
                 if path.is_file():
                     value = read_json(path)
@@ -157,6 +157,12 @@ class ProjectUtils:
                             raise ValueError('Invalid preparation.json structure')
                         preparation = value
                     add(path, 'run/' + filename)
+            if (chosen / 'summary.json').is_file() and read_json(chosen / 'summary.json').get('kind') in ('qsar_training','qsar_screen','qsar_prefilter','qsar_docking_selection'):
+                qsar = chosen / 'qsar'
+                for path in sorted(qsar.rglob('*')):
+                    if (path.is_file() and path.suffix.lower() in ('.json','.jsonl','.csv','.txt','.pkl')
+                            and not any(part.startswith('.') or part in ('matplotlib','__pycache__') for part in path.relative_to(qsar).parts)):
+                        add(path, 'run/qsar/' + path.relative_to(qsar).as_posix())
             if include_ligands_csv:
                 add(chosen / 'input.csv', 'run/input.csv')
                 add(chosen / 'input.csv.notes.json', 'run/input.csv.notes.json')
@@ -194,6 +200,8 @@ class ProjectUtils:
         provenance = {'kind': 'compact_result_provenance', 'run': str(chosen) if chosen else None,
             'note': 'Results export; source structures and prepared inputs are not bundled. Hashes identify them but do not reconstruct them.',
             'results': [], 'preparation': []}
+        if chosen is not None and (chosen/'summary.json').is_file() and read_json(chosen/'summary.json').get('kind') in ('qsar_training','qsar_screen','qsar_prefilter','qsar_docking_selection'):
+            provenance['note'] = 'QSAR run export includes input/settings snapshots and QSAR artifacts. Training exports include serialized model code and may include training measurements; load only trusted bundles.'
         pose_members = {}
         for label, targets in results.items():
             for target, data in targets.items():
@@ -244,12 +252,19 @@ class ProjectUtils:
             'options': dict(include_ligands_csv=include_ligands_csv,
                 include_ligands_pdbqt=include_ligands_pdbqt, include_docking_pdbqt=include_docking_pdbqt,
                 include_reports=include_reports, include_logs=include_logs), 'files': {}}
-        buffer = io.BytesIO()
+        buffer = tempfile.SpooledTemporaryFile(max_size=8*1024*1024,mode='w+b')
         with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
             for name, (content, source) in sorted(selected.items()):
-                archive.writestr(name, content)
-                manifest['files'][name] = {'sha256': hashlib.sha256(content).hexdigest(),
-                    'size': len(content), 'source_path': source}
+                if isinstance(content,Path):
+                    content=checked(content);protect_source(content)
+                    sha=hashlib.sha256();size=0
+                    with content.open('rb') as incoming,archive.open(name,'w',force_zip64=True) as member:
+                        for block in iter(lambda:incoming.read(1024*1024),b''):
+                            member.write(block);sha.update(block);size+=len(block)
+                    digest=sha.hexdigest()
+                else:
+                    archive.writestr(name,content);digest=hashlib.sha256(content).hexdigest();size=len(content)
+                manifest['files'][name] = {'sha256':digest,'size':size,'source_path':source}
             archive.writestr('MANIFEST.json', json.dumps(manifest, ensure_ascii=False, indent=2))
             archive.writestr('CONTENTS.txt', 'DockScreen result export; not a runnable project or cache backup.\n\n' +
                 '\n'.join(sorted([*selected, 'MANIFEST.json', 'CONTENTS.txt'])) + '\n')
@@ -275,7 +290,8 @@ class ProjectUtils:
         descriptor, temporary = tempfile.mkstemp(prefix='.archive-', suffix='.tmp', dir=output_file.parent)
         try:
             with os.fdopen(descriptor, 'wb') as stream:
-                stream.write(buffer.getvalue())
+                import shutil
+                buffer.seek(0);shutil.copyfileobj(buffer,stream,1024*1024)
                 stream.flush()
                 os.fsync(stream.fileno())
             check_existing()
@@ -286,6 +302,7 @@ class ProjectUtils:
                 # created the destination since the existence check above.
                 os.link(temporary, output_file)
         finally:
+            buffer.close()
             if os.path.exists(temporary):
                 os.unlink(temporary)
         self.logger.info('ZIP archive created: %s', output_file)

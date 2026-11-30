@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "admet_filters": {
+    "Bioavailability_Ma": {"direction": "min", "threshold": 0.3},
+    "DILI": {"direction": "max", "threshold": 0.85},
+    "ClinTox": {"direction": "max", "threshold": 0.85}
+  },
+  "admet_batch_size": 64,
+  "docking_min_classification_score": 0.75
+}

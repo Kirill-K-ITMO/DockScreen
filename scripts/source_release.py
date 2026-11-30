@@ -17,7 +17,7 @@ FILES = ['.gitattributes', '.gitignore', 'AUTHORS.md', 'CITATION.cff',
          'examples/windows/INSTALL.cmd', 'examples/windows/START.cmd', 'examples/windows/CHECK.cmd']
 DOCUMENTS = ['affinity_estimates.md', 'admet.md', 'pareto_csv.md', 'smaa.md', 'csv_analysis.md',
              'references.md', 'test_data.md', 'licensing.md', 'dependency_inventory.json',
-             'example_checksums.json']
+             'example_checksums.json', 'qsar.md', 'PLAN.md']
 ASSETS = ['admet-panel-preview.gif', 'dockscreen-logo.svg', 'dockscreen-logo.png', 'dockscreen-icon.svg', 'dockscreen-console.txt']
 DATA = ['ligands.csv', 'ligand_sources.csv', 'receptor_sources.json',
         'proteins/JAK1_3EYG.pdbqt', 'proteins/JAK2_6BBV.pdbqt',
@@ -46,7 +46,7 @@ def source_paths():
     paths += [ROOT / 'assets' / name for name in ASSETS]
     paths += [ROOT / 'data' / name for name in DATA]
     required_settings = ['app_settings.json', 'cpu_settings.json', 'PARETO_CRITERIA.csv',
-                         'examples/ligand_import.json',
+                         'examples/ligand_import.json', 'screening_workflow.json', 'qsartuna_environment.json', 'qsartuna-lock-windows-py312.txt',
                          'receptors/JAK1_3EYG.txt', 'receptors/JAK2_6BBV.txt']
     paths.extend(ROOT / 'settings' / name for name in required_settings)
     for name in ('src', 'tests', 'scripts'):
@@ -85,7 +85,7 @@ def main():
     args = parser.parse_args()
     if args.output is not None:
         destination = args.output.resolve()
-        protected = ('data','src','tests','scripts','docs','assets','licenses','examples','tools','settings','.github','.git','.venv')
+        protected = ('data','src','tests','scripts','docs','assets','licenses','examples','tools','settings','.github','.git','.venv','.venv-admet','.venv-qsar')
         if destination.suffix.lower() != '.zip' or any(destination.is_relative_to(ROOT/p) for p in protected):
             parser.error('Source ZIP must have a .zip suffix and be outside project source/input directories')
     files = {p.relative_to(ROOT).as_posix(): source_bytes(p) for p in source_paths()}

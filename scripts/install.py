@@ -1,7 +1,8 @@
-"""Install the groups in pyproject.toml into separate, project-local environments.
+"""Install DockScreen and optional ADMET/QSARtuna into project-local environments.
 
 No package lists are duplicated here. ADMET uses a different verified RDKit and
 must never be merged into the docking environment. --dry-run performs no writes.
+QSARtuna uses its separately locked profile, coordinated by this same installer.
 """
 import argparse
 import json
@@ -15,6 +16,7 @@ import tomllib
 import venv
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
 CPU_TORCH_INDEX = 'https://download.pytorch.org/whl/cpu'
 
 
@@ -119,8 +121,10 @@ def install_environment(folder, pins, *, cpu_torch=False, dry_run=False, update_
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--admet', action='store_true', help='Also install optional ADMET into .venv-admet (large download)')
+    parser.add_argument('--qsar', action='store_true', help='Also install optional QSARtuna into .venv-qsar (large download; Git required)')
+    parser.add_argument('--all', action='store_true', help='Install docking, ADMET and QSARtuna; tests remain optional via --test')
     parser.add_argument('--test', action='store_true', help='Also add the test group to the docking environment')
-    parser.add_argument('--interactive', action='store_true', help='Ask whether to include optional ADMET')
+    parser.add_argument('--interactive', action='store_true', help='Ask whether to include optional ADMET and QSARtuna')
     parser.add_argument('--dry-run', action='store_true', help='Show exact groups and paths; do not install or write files')
     parser.add_argument('--update-existing', action='store_true', help='Allow updating existing LOCAL environments with different pins; links remain forbidden')
     args = parser.parse_args(argv)
@@ -128,9 +132,12 @@ def main(argv=None):
         parser.error('Use Python 3.12: py -3.12 scripts/install.py on Windows')
     try:
         groups = dependency_groups()
-        if args.interactive and not args.admet and not args.dry_run:
-            answer = input('Install optional local ADMET too (large CPU download)? [y/N]: ').strip().lower()
-            args.admet = answer in ('y', 'yes', 'да', 'д')
+        if args.all: args.admet = args.qsar = True
+        if args.interactive and not args.dry_run:
+            for flag,label in (('admet','local ADMET'),('qsar','QSARtuna training and screening')):
+                if not getattr(args,flag):
+                    answer = input(f'Install optional {label} too (large CPU download)? [y/N]: ').strip().lower()
+                    setattr(args,flag,answer in ('y','yes','да','д'))
         plans = [(ROOT / '.venv', groups['docking'] + (groups['test'] if args.test else []), False)]
         if args.admet:
             plans.append((ROOT / '.venv-admet', groups['admet'], True))
@@ -138,10 +145,18 @@ def main(argv=None):
         # trigger an installation into the other environment before rejection.
         for folder, _, _ in plans:
             assert_local_environment(folder)
+        qsar_plan = None
+        if args.qsar:
+            assert_local_environment(ROOT/'.venv-qsar')
+            from scripts import install_qsar
+            qsar_plan = install_qsar.prepare_plan(ROOT)
         print(f'Dependency source: {ROOT / "pyproject.toml"}', flush=True)
+        print('Selected: docking'+(' + ADMET' if args.admet else '')+(' + QSARtuna' if args.qsar else ''),flush=True)
         for folder, pins, cpu in plans:
             install_environment(folder, pins, cpu_torch=cpu, dry_run=args.dry_run,
                                 update_existing=args.update_existing)
+        if qsar_plan is not None:
+            install_qsar.install_prepared(qsar_plan,dry_run=args.dry_run,update_existing=args.update_existing)
         print('Dry run complete.' if args.dry_run else 'Installation complete. Run CHECK.cmd, then START.cmd.')
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

@@ -9,17 +9,17 @@ def select_pareto(rows, settings):
     for row in rows:
         reasons, vector = [], []
         if row.get('eligible') is False:
-            reasons.append(row.get('error') or 'Нет успешного докинга для выбранного протокола')
+            reasons.append(row.get('error') or 'No successful docking for the selected protocol')
         for setting in active:
             key = setting['key']
             value = row.get('values', {}).get(key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-                reasons.append(f'{key}: нет численного значения')
+                reasons.append(f'{key}: no numeric value')
                 continue
             if setting.get('min') is not None and value < setting['min']:
-                reasons.append(f'{key}: ниже нижнего порога')
+                reasons.append(f'{key}: below the lower threshold')
             if setting.get('max') is not None and value > setting['max']:
-                reasons.append(f'{key}: выше верхнего порога')
+                reasons.append(f'{key}: above the upper threshold')
             if setting['role'] == 'objective':
                 direction = setting.get('direction', 'min')
                 if direction == 'range':
@@ -48,18 +48,18 @@ const Pareto = (() => {
     const active = settings.filter(s => ['objective','constraint'].includes(s.role));
     const result = rows.map(row => {
       const reasons = [], vector = [];
-      if(row.eligible === false) reasons.push(row.error || 'Нет успешного докинга для выбранного протокола');
+      if(row.eligible === false) reasons.push(row.error || 'No successful docking for the selected protocol');
       for(const s of active) {
         const v = row.values[s.key];
-        if(!finite(v)) { reasons.push(s.key+': нет численного значения'); continue; }
-        if(s.min !== null && s.min !== undefined && v < s.min) reasons.push(s.key+': ниже нижнего порога');
-        if(s.max !== null && s.max !== undefined && v > s.max) reasons.push(s.key+': выше верхнего порога');
+        if(!finite(v)) { reasons.push(s.key+': no numeric value'); continue; }
+        if(s.min !== null && s.min !== undefined && v < s.min) reasons.push(s.key+': below the lower threshold');
+        if(s.max !== null && s.max !== undefined && v > s.max) reasons.push(s.key+': above the upper threshold');
         if(s.role === 'objective') {
           if(s.direction === 'range') {
-            if(!finite(s.low) || !finite(s.high) || s.low > s.high) throw Error(s.key+': задайте корректный целевой диапазон');
+            if(!finite(s.low) || !finite(s.high) || s.low > s.high) throw Error(s.key+': enter a valid target range');
             vector.push(Math.max(s.low-v,0,v-s.high));
           } else if(['min','max'].includes(s.direction)) vector.push(s.direction==='max' ? -v : v);
-          else throw Error(s.key+': неизвестное направление');
+          else throw Error(s.key+': unknown direction');
         }
       }
       return {id:row.id,reasons,vector,dominators:[],front:false};

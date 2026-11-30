@@ -61,7 +61,7 @@ def test_csv_selection_reproducible_safe_exports_and_no_source_changes(fixture):
     html = (folder / 'report.html').read_text(encoding='utf-8')
     assert '<script>' not in html and '&lt;script&gt;' in html
     assert '<input' not in html and '<select' not in html
-    assert 'по всем целям CSV' in html
+    assert 'across all CSV objectives' in html
     assert catalogue.is_file()
     assert run_pareto(root, run, path, target='R')['directory'] != result['directory']
 
@@ -81,15 +81,15 @@ def test_custom_constraints_decimal_comma_range_and_equal_bound(fixture):
 
 
 @pytest.mark.parametrize('row,reason', [
-    (['unknown','сравнивать','минимум','','','','',''], 'неизвестный'),
-    (['DILI','oops','минимум','','','','',''], 'использование'),
-    (['DILI','сравнивать','','','','','',''], 'направление'),
-    (['DILI','сравнивать','диапазон','','','3','2',''], 'диапазон'),
-    (['DILI','сравнивать','минимум','2','1','','',''], 'больше'),
-    (['DILI','ограничение','','','NaN','','',''], 'конечным'),
-    (['DILI','ограничение','','','=1+1','','',''], 'нужно число'),
-    (['DILI','ограничение','','','','','',''], 'хотя бы'),
-    (['DILI','сравнивать','максимум','','','0','1',''], 'только'),
+    (['unknown','сравнивать','минимум','','','','',''], 'unknown'),
+    (['DILI','oops','минимум','','','','',''], 'use:'),
+    (['DILI','сравнивать','','','','','',''], 'direction:'),
+    (['DILI','сравнивать','диапазон','','','3','2',''], 'range'),
+    (['DILI','сравнивать','минимум','2','1','','',''], 'exceeds'),
+    (['DILI','ограничение','','','NaN','','',''], 'finite'),
+    (['DILI','ограничение','','','=1+1','','',''], 'a number'),
+    (['DILI','ограничение','','','','','',''], 'at least'),
+    (['DILI','сравнивать','максимум','','','0','1',''], 'only'),
 ])
 def test_invalid_inputs_fail_with_row_explanation(row, reason):
     with pytest.raises(ValueError, match=reason):
@@ -99,9 +99,9 @@ def test_invalid_inputs_fail_with_row_explanation(row, reason):
 def test_duplicate_disabled_empty_headers_and_no_objectives(fixture):
     root, run = fixture
     row = ['DILI','сравнивать','минимум','','','','','']
-    with pytest.raises(ValueError, match='повторно'): read_criteria(criteria([row,row]), {'DILI':{}})
-    with pytest.raises(ValueError, match='ни одной'): read_criteria(criteria([]), {'DILI':{}})
-    with pytest.raises(ValueError, match='столбцы'): read_criteria(b'parameter,role\nx,y', {'DILI':{}})
+    with pytest.raises(ValueError, match='more than once'): read_criteria(criteria([row,row]), {'DILI':{}})
+    with pytest.raises(ValueError, match='no objectives'): read_criteria(criteria([]), {'DILI':{}})
+    with pytest.raises(ValueError, match='columns'): read_criteria(b'parameter,role\nx,y', {'DILI':{}})
     disabled = read_criteria(criteria([['DILI','не учитывать','минимум','','0.6','','',''],
         ['logP','сравнивать','максимум','','','','','']]), {'DILI':{},'logP':{}})
     assert disabled[0]['max'] is None and disabled[0]['role'] == 'display'
@@ -110,7 +110,7 @@ def test_duplicate_disabled_empty_headers_and_no_objectives(fixture):
     result = run_pareto(root,run,path,target='R')
     assert result['feasible'] == 3 and result['front'] == 0
     text = (Path(result['directory'])/'report.html').read_text(encoding='utf-8')
-    assert 'фронт не определяется' in text
+    assert 'front is not defined' in text
 
 
 def test_protocol_explicitness_template_no_overwrite_and_zip(fixture):
@@ -119,9 +119,9 @@ def test_protocol_explicitness_template_no_overwrite_and_zip(fixture):
     path.write_bytes(criteria([['DILI','ограничение','','','0','','','']]))
     assert create_templates(root,run)[0].read_bytes() == path.read_bytes()
     data=build_combined_data(root,run)
-    with pytest.raises(ValueError,match='Явно'): choose_protocol(data,None)
+    with pytest.raises(ValueError,match='Explicitly'): choose_protocol(data,None)
     data['protocols'].append({**data['protocols'][0],'id':'different'})
-    with pytest.raises(ValueError,match='конкретный'): choose_protocol(data,'R')
+    with pytest.raises(ValueError,match='specific'): choose_protocol(data,'R')
     assert choose_protocol(data,'R','different')['id']=='different'
     result=run_pareto(root,run,path,target='R')
     assert result['front']==0 and result['feasible']==0

@@ -65,7 +65,7 @@ def _invoke(python, request, timeout, work_dir):
                 event=json.loads(status.read_text(encoding='utf-8'))
             except (OSError,ValueError): return
             if not isinstance(event,dict) or event.get('stage') not in ('checking_environment','loading_models','predicting','complete'): return
-            expected=len(payload.get('smiles',[]))
+            expected=payload.get('row_count',len(payload.get('smiles',[])))
             completed,total,failed=event.get('completed'),event.get('total'),event.get('failed',0)
             if total is not None and (type(total) is not int or total!=expected): return
             if completed is not None and (type(completed) is not int or completed<0 or (total is not None and completed>total)): return
@@ -86,7 +86,7 @@ def _invoke(python, request, timeout, work_dir):
                 try:
                     while process.poll() is None:
                         notify()
-                        if time.monotonic()-started>timeout:
+                        if timeout and time.monotonic()-started>timeout:
                             raise RuntimeError(f'ADMET worker timed out after {timeout:g} seconds; input files retained')
                         time.sleep(.1)
                     notify()

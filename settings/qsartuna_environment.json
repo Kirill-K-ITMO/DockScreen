@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "python": "3.12",
+  "backend": "qsartuna",
+  "version": "4.0.1",
+  "source": "https://github.com/MolecularAI/QSARtuna.git",
+  "commit": "664f73e3a9f68aaf788ee6a92a4889778ddeaf84",
+  "requirements": [
+    "numpy==1.26.4",
+    "scipy==1.16.0",
+    "pandas==2.3.0",
+    "scikit-learn==1.6.1",
+    "rdkit==2024.3.1",
+    "torch==2.15.0",
+    "chemprop==2.2.1",
+    "optuna==3.6.2",
+    "apischema==0.19.0",
+    "dill==0.3.9",
+    "mapchiral==0.0.5",
+    "peptides==0.3.2",
+    "chemistry-adapters==0.0.2",
+    "amorprot==0.0.5"
+  ],
+  "cpu_torch_index": "https://download.pytorch.org/whl/cpu",
+  "constraints": {"win32": "qsartuna-lock-windows-py312.txt"}
+}

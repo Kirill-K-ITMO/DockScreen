@@ -36,15 +36,15 @@ def _source(path, root):
         path = root / path
     path = path.resolve()
     if not path.is_file() or path.suffix.lower() != '.csv':
-        raise ValueError('Выберите CSV-отчёт DockScreen (.csv)')
+        raise ValueError('Choose a DockScreen CSV report (.csv)')
     if path.stat().st_size > MAX_REPORT_BYTES:
-        raise ValueError('CSV-отчёт превышает предел 64 MiB')
+        raise ValueError('CSV report exceeds the 64 MiB limit')
     data = path.read_bytes()
     if len(data) > MAX_REPORT_BYTES:
-        raise ValueError('CSV-отчёт превышает предел 64 MiB')
+        raise ValueError('CSV report exceeds the 64 MiB limit')
     sidecar = notes_path(path)
     if sidecar.exists() and (not sidecar.is_file() or sidecar.stat().st_size > MAX_NOTES_BYTES):
-        raise ValueError('Некорректный или слишком большой файл метаданных CSV (предел 8 MiB)')
+        raise ValueError('Invalid or oversized CSV metadata file (8 MiB limit)')
     notes = sidecar.read_bytes() if sidecar.exists() else None
     marker = load_export_metadata(path, data)
     # The snapshot must describe exactly the marker used for decoding, even if
@@ -53,15 +53,15 @@ def _source(path, root):
         try:
             snapshot_document = json.loads(notes.decode('utf-8'))
         except (UnicodeError, json.JSONDecodeError) as error:
-            raise ValueError('Не удалось прочитать метаданные CSV') from error
+            raise ValueError('Could not read CSV metadata') from error
         snapshot_marker = (snapshot_document.get('csv_safety')
                            if isinstance(snapshot_document, dict) else None)
         if snapshot_marker != marker:
-            raise ValueError('Метаданные CSV изменились во время чтения')
+            raise ValueError('CSV metadata changed while being read')
         if marker is not None:
             validate_export_metadata(data, snapshot_marker)
     elif marker is not None:
-        raise ValueError('Метаданные CSV изменились во время чтения')
+        raise ValueError('CSV metadata changed while being read')
     return path, data, notes, marker
 
 
@@ -72,40 +72,40 @@ def _parse(data, marker):
         raw_headers = next(reader)
         headers = ([decode_cell(h) for h in raw_headers] if marker else raw_headers)
         if not headers or any(not h for h in headers) or len(set(headers)) != len(headers):
-            raise ValueError('CSV должен иметь непустые неповторяющиеся заголовки')
+            raise ValueError('CSV headers must be nonempty and unique')
         if not {'name', 'smiles'}.issubset(headers):
-            raise ValueError('Нужен CSV-отчёт DockScreen с колонками name и smiles; таблица молекул без докинга не подходит')
+            raise ValueError('A DockScreen CSV report with name and smiles columns is required; a molecule table without docking scores is not supported')
         targets = [h[:-len(SCORE_SUFFIX)] for h in headers
                    if h.endswith(SCORE_SUFFIX) and not h.startswith('ADMET__')]
         if not targets or any(not t for t in targets):
-            raise ValueError('В отчёте нет колонок докинга <мишень>_delta_g')
+            raise ValueError('Report has no docking columns named <target>_delta_g')
         if len(targets) > MAX_TARGETS:
-            raise ValueError(f'Импорт поддерживает до {MAX_TARGETS} мишеней в одном CSV')
+            raise ValueError(f'Import supports up to {MAX_TARGETS} targets in one CSV')
         missing = [t + suffix for t in targets for suffix in ('_ki', '_ki_formatted', '_pki')
                    if t + suffix not in headers]
         if missing:
-            raise ValueError('Неполная схема отчёта DockScreen: отсутствуют ' + ', '.join(missing))
+            raise ValueError('Incomplete DockScreen report schema; missing ' + ', '.join(missing))
         text_columns = set(marker['text_columns']) if marker else set()
         rows, seen = [], set()
         for physical_row, cells in enumerate(reader, 1):
             if (len(rows) + 1) * len(targets) > MAX_SCORE_PAIRS:
-                raise ValueError(f'Импорт поддерживает до {MAX_SCORE_PAIRS} пар молекула/мишень; разделите CSV')
+                raise ValueError(f'Import supports up to {MAX_SCORE_PAIRS} molecule/target pairs; split the CSV')
             if len(rows) >= MAX_ROWS:
-                raise ValueError(f'Импорт поддерживает до {MAX_ROWS} строк; разделите CSV')
+                raise ValueError(f'Import supports up to {MAX_ROWS} rows; split the CSV')
             if len(cells) != len(headers):
-                raise ValueError(f'CSV, строка данных {physical_row}: число ячеек не совпадает с заголовком')
+                raise ValueError(f'CSV data row {physical_row}: cell count does not match the header')
             row = {h: decode_cell(v) if h in text_columns else v for h, v in zip(headers, cells)}
             if 'row_id' in row:
                 raw_id = row['row_id'].strip()
                 if not re.fullmatch(r'[0-9]+', raw_id) or len(raw_id) > 32:
-                    raise ValueError(f'CSV, строка данных {physical_row}: row_id должен быть положительным целым')
+                    raise ValueError(f'CSV data row {physical_row}: row_id must be a positive integer')
                 row_id = int(raw_id)
                 if not 1 <= row_id <= MAX_ROW_ID:
-                    raise ValueError(f'CSV, строка данных {physical_row}: row_id должен быть от 1 до {MAX_ROW_ID}')
+                    raise ValueError(f'CSV data row {physical_row}: row_id must be between 1 and {MAX_ROW_ID}')
             else:
                 row_id = physical_row
             if row_id in seen:
-                raise ValueError(f'CSV: повторяющийся row_id {row_id}')
+                raise ValueError(f'CSV: duplicate row_id {row_id}')
             seen.add(row_id)
             scores = {}
             for target in targets:
@@ -116,16 +116,16 @@ def _parse(data, marker):
                 try:
                     score = float(value)
                 except (ValueError, OverflowError) as error:
-                    raise ValueError(f'CSV, строка {row_id}, {target}: docking score должен быть числом или пустой ячейкой') from error
+                    raise ValueError(f'CSV row {row_id}, {target}: docking score must be numeric or empty') from error
                 if not math.isfinite(score):
-                    raise ValueError(f'CSV, строка {row_id}, {target}: docking score должен быть конечным числом')
+                    raise ValueError(f'CSV row {row_id}, {target}: docking score must be finite')
                 scores[target] = score
             rows.append({'row_id': row_id, 'label': f'row_{physical_row:06d}',
                          'name': row['name'], 'smiles': row['smiles'], 'scores': scores})
     except (UnicodeError, csv.Error, StopIteration) as error:
-        raise ValueError('Невозможно прочитать CSV-отчёт: требуется UTF-8 и разделитель запятая') from error
+        raise ValueError('Cannot read CSV report: UTF-8 encoding and comma delimiter required') from error
     if not rows:
-        raise ValueError('CSV-отчёт не содержит строк молекул')
+        raise ValueError('CSV report contains no molecule rows')
     return rows, targets, headers
 
 
@@ -139,9 +139,9 @@ def _runs_parent(root):
             if (stat.S_ISLNK(info.st_mode)
                     or getattr(info, 'st_file_attributes', 0) & 0x400
                     or path.resolve() != path):
-                raise ValueError('Папка output/runs не должна содержать символические ссылки или junction')
+                raise ValueError('The output/runs path must not contain symlinks or junctions')
             if not path.is_dir():
-                raise ValueError('output/runs должен быть папкой')
+                raise ValueError('output/runs must be a directory')
         else:
             path.mkdir()
     return root / 'output/runs'
@@ -157,19 +157,19 @@ def import_docking_csv(root, path):
     """
     root = Path(root).resolve()
     if not root.is_dir():
-        raise ValueError('Папка проекта не существует')
+        raise ValueError('Project directory does not exist')
     source, data, notes, marker = _source(path, root)
     rows, targets, headers = _parse(data, marker)
     sha = hashlib.sha256(data).hexdigest()
     warnings = [
-        'Импортированы только docking score из сохранённого отчёта; докинг и подготовка структур не запускались.',
-        'Исходный протокол докинга неизвестен: CSV не восстанавливает receptor/config/engine/seed provenance.',
-        'Ki/pKi из отчёта не являются независимыми измерениями и не используются при импорте.',
+        'Only docking scores were imported from the saved report; docking and structure preparation were not run.',
+        'Original docking protocol is unknown: CSV cannot reconstruct receptor/config/engine/seed provenance.',
+        'Report Ki/pKi values are not independent measurements and are not used during import.',
     ]
     if marker is None:
-        warnings.append('Нет проверенного csv_safety-маркера: текст сохранён буквально; апострофы экранирования невозможно надёжно отличить от исходного текста.')
+        warnings.append('No verified csv_safety marker: text is preserved literally; escaping apostrophes cannot reliably be distinguished from original text.')
     if any(h.startswith('ADMET__') for h in headers) or 'admet_status' in headers:
-        warnings.append('Существующие ADMET-столбцы сохранены только в снимке CSV и не приняты как проверенные предсказания; нужен отдельный локальный ADMET-анализ.')
+        warnings.append('Existing ADMET columns are retained only in the CSV snapshot and are not accepted as verified predictions; a separate local ADMET analysis is required.')
     parent = _runs_parent(root)
     identifier = uuid.uuid4().hex
     destination = parent / ('csv-import-' + identifier)
@@ -196,7 +196,7 @@ def import_docking_csv(root, path):
             for target, score in row['scores'].items():
                 if score is None:
                     failures[target] = {'status': 'not_available',
-                                        'error': 'В исходном CSV отсутствует docking score'}
+                                        'error': 'Source CSV has no docking score'}
                 else:
                     records[target] = {'selection_row_id': row['row_id'],
                         'input_name': row['name'], 'smiles': row['smiles'],

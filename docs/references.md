@@ -58,6 +58,21 @@ for runtime details and licensing. Bibliographic details were checked against th
 article/proceedings, the authors' citation records and institutional records on
 2026-11-19.
 
+## QSARtuna integration
+
+- Mervin L, Voronov A, Kabeshov M, Engkvist O. QSARtuna: An Automated QSAR Modeling Platform for Molecular Property Prediction in Drug Design. *J Chem Inf Model*. 2024;64(14):5365-5374. [doi:10.1021/acs.jcim.4c00457](https://doi.org/10.1021/acs.jcim.4c00457).
+- Exact software target: [QSARtuna 4.0.1, commit 664f73e3](https://github.com/MolecularAI/QSARtuna/tree/664f73e3a9f68aaf788ee6a92a4889778ddeaf84); the adapter uses its run_study/parameter/descriptor/model APIs with saved DockScreen folds. See [the protocol](qsar.md).
+- Akiba T et al. Optuna: A Next-generation Hyperparameter Optimization Framework. *KDD*. 2019. [doi:10.1145/3292500.3330701](https://doi.org/10.1145/3292500.3330701); [official code and citation](https://github.com/optuna/optuna).
+- Pedregosa F et al. Scikit-learn: Machine Learning in Python. *JMLR*. 2011;12:2825-2830. [original paper](https://www.jmlr.org/papers/v12/pedregosa11a.html).
+- Prokhorenkova L et al. CatBoost: unbiased boosting with categorical features. *NeurIPS*. 2018. [original proceedings](https://proceedings.neurips.cc/paper_files/paper/2018/hash/14491b756b3a51daac41c24863285549-Abstract.html).
+- Chen T, Guestrin C. XGBoost: A Scalable Tree Boosting System. *KDD*. 2016. [doi:10.1145/2939672.2939785](https://doi.org/10.1145/2939672.2939785).
+- Chemprop v2: An Efficient, Modular Machine Learning Package for Chemical Property Prediction. [publisher article, doi:10.1021/acs.jcim.5c02332](https://pubs.acs.org/doi/10.1021/acs.jcim.5c02332). The integration pins Chemprop 2.2.1 via the QSAR environment profile.
+
+These cite the underlying software, not evidence that a particular user's assay,
+split or model is scientifically validated. The quantitative endpoint, transformations,
+fixed split manifests and validation predictions must accompany reported results.
+Licensing provenance: [QSARtuna dependency note](../licenses/qsartuna/README.md).
+
 ## Supporting numerical libraries
 
 - Harris CR et al. Array programming with NumPy. *Nature*. 2020;585:357-362. [doi:10.1038/s41586-020-2649-2](https://doi.org/10.1038/s41586-020-2649-2).

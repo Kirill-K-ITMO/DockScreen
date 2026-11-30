@@ -28,44 +28,44 @@ def _finite(value):
 
 def validate_options(iterations, seed, top_n):
     if type(iterations) is not int or not 1 <= iterations <= MAX_ITERATIONS:
-        raise ValueError(f'Число сценариев должно быть целым от 1 до {MAX_ITERATIONS}')
+        raise ValueError(f'Scenario count must be an integer from 1 to {MAX_ITERATIONS}')
     if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
-        raise ValueError('SMAA seed должен быть целым от 0 до 4294967295')
+        raise ValueError('SMAA seed must be an integer from 0 to 4294967295')
     if type(top_n) is not int or top_n < 1:
-        raise ValueError('Размер короткого списка должен быть положительным целым')
+        raise ValueError('Shortlist size must be a positive integer')
 
 
 def validate_quantiles(rank_quantiles):
     if (not isinstance(rank_quantiles, (list, tuple)) or len(rank_quantiles) != 2
             or not all(_finite(q) and 0 < q < 1 for q in rank_quantiles)
             or rank_quantiles[0] >= rank_quantiles[1]):
-        raise ValueError('Квантили ранга должны удовлетворять 0 < нижний < верхний < 1')
+        raise ValueError('Rank quantiles must satisfy 0 < lower < upper < 1')
 
 
 def validate_scales(scales):
     if not isinstance(scales, (list, tuple)) or not 1 <= len(scales) <= MAX_OBJECTIVES:
-        raise ValueError(f'SMAA требует от 1 до {MAX_OBJECTIVES} целей сравнения')
+        raise ValueError(f'SMAA requires 1 to {MAX_OBJECTIVES} objectives')
     if any(not isinstance(s, Mapping) or not isinstance(s.get('key'), str) or not s['key'].strip() for s in scales):
-        raise ValueError('Каждая шкала требует непустой строковый key')
+        raise ValueError('Each scale requires a nonempty string key')
     keys = [s['key'] for s in scales]
     if len(set(keys)) != len(keys):
-        raise ValueError('SMAA требует неповторяющиеся цели сравнения')
+        raise ValueError('SMAA requires distinct objectives')
     for s in scales:
         if s.get('direction') not in ('min', 'max', 'range'):
-            raise ValueError(f"{s['key']}: неизвестное направление")
+            raise ValueError(f"{s['key']}: unknown direction")
         for field in ('worst', 'best', 'alpha'):
             if not _finite(s.get(field)):
-                raise ValueError(f"{s['key']}: {field} должно быть конечным числом")
+                raise ValueError(f"{s['key']}: {field} must be a finite number")
         if not 0.01 <= s['alpha'] <= 100:
-            raise ValueError(f"{s['key']}: альфа должна быть от 0.01 до 100")
+            raise ValueError(f"{s['key']}: alpha must be between 0.01 and 100")
         valid = s['best'] > s['worst'] if s['direction'] == 'max' else s['best'] < s['worst']
         if not valid or not _finite(s['best'] - s['worst']):
-            raise ValueError(f"{s['key']}: границы шкалы не соответствуют направлению или совпадают")
+            raise ValueError(f"{s['key']}: scale anchors conflict with the direction or are equal")
         if s['direction'] == 'range':
             if not (_finite(s.get('low')) and _finite(s.get('high')) and s['low'] <= s['high']):
-                raise ValueError(f"{s['key']}: некорректный целевой диапазон")
+                raise ValueError(f"{s['key']}: invalid target range")
             if s['best'] != 0 or s['worst'] <= 0:
-                raise ValueError(f"{s['key']}: для расстояния до диапазона желательно=0, нежелательно>0")
+                raise ValueError(f"{s['key']}: distance-to-range scales require best=0 and worst>0")
 
 
 def utility_matrix(rows, scales):
@@ -80,7 +80,7 @@ def utility_matrix(rows, scales):
         for i, row in enumerate(rows):
             v = row.get('values', {}).get(s['key'])
             if not _finite(v):
-                raise ValueError(f"{row.get('id')}, {s['key']}: нет конечного численного значения")
+                raise ValueError(f"{row.get('id')}, {s['key']}: no finite numeric value")
             if s['direction'] == 'range':
                 v = max(s['low'] - v, 0, v - s['high'])
             # Clamp BEFORE subtraction: finite but very distant values can
@@ -90,7 +90,7 @@ def utility_matrix(rows, scales):
             else:
                 value = 0. if v >= s['worst'] else 1. if v <= s['best'] else (s['worst'] - v) / (s['worst'] - s['best'])
             if not math.isfinite(value):
-                raise ValueError(f"{s['key']}: численная ошибка шкалирования")
+                raise ValueError(f"{s['key']}: numerical scaling error")
             matrix[i, j] = value
     return matrix
 
@@ -114,23 +114,23 @@ def analyze_preferences(rows, scales, *, iterations=10000, seed=42, top_n=10,
     validate_options(iterations, seed, top_n)
     validate_scales(scales)
     if type(batch_size) is not int or not 1 <= batch_size <= MAX_BATCH_SIZE:
-        raise ValueError(f'Размер пакета сценариев должен быть от 1 до {MAX_BATCH_SIZE}')
+        raise ValueError(f'Scenario batch size must be between 1 and {MAX_BATCH_SIZE}')
     validate_quantiles(rank_quantiles)
     ids = [r['id'] for r in rows]
     try:
         unique_ids = len(set(ids))
     except TypeError as error:
-        raise ValueError('Идентификаторы кандидатов должны быть скалярными') from error
+        raise ValueError('Candidate identifiers must be scalar values') from error
     if unique_ids != len(ids):
-        raise ValueError('Повторяющиеся идентификаторы кандидатов')
+        raise ValueError('Duplicate candidate identifiers')
     if len(rows) > MAX_CANDIDATES:
-        raise ValueError(f'Первая версия SMAA поддерживает до {MAX_CANDIDATES} допустимых строк; сузьте ограничения')
+        raise ValueError(f'SMAA supports up to {MAX_CANDIDATES} feasible rows; tighten the constraints')
     n, m = len(rows), len(scales)
     # Conservative allowance for dense Python rank dictionaries as well as
     # NumPy arrays. Interpreter/platform overhead can vary; this is an estimate.
     estimated_memory = 192 * n * n + 160 * batch_size * n + 64 * n * m
     if estimated_memory > MAX_MEMORY_BYTES:
-        raise ValueError('SMAA: оценка памяти превышает 256 MiB; уменьшите набор или размер пакета')
+        raise ValueError('SMAA: estimated memory exceeds 256 MiB; reduce the candidate set or batch size')
     utilities = utility_matrix(rows, scales)
     effective_top = min(n, top_n)
     config = {'engine': ENGINE_VERSION, 'iterations': iterations, 'completed_scenarios': iterations if n else 0, 'seed': seed,
