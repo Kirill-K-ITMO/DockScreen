@@ -1,9 +1,12 @@
 """Exact non-dominance with inclusive constraints; browser engine is self-contained."""
+from itertools import groupby
 import math
 
+PARETO_EXPLANATION = 'one_front_dominator'
 
-def select_pareto(rows, settings):
-    """Rows have id/values/eligible; settings have key, role and optional bounds."""
+
+def evaluate_criteria(rows, settings):
+    """Apply feasibility checks and normalize all active objectives to minimization."""
     result = []
     active = [s for s in settings if s.get('role') in ('objective', 'constraint')]
     for row in rows:
@@ -32,13 +35,35 @@ def select_pareto(rows, settings):
                 else:
                     raise ValueError(f'{key}: invalid direction')
         result.append({'id': row['id'], 'reasons': reasons, 'vector': vector, 'dominators': [], 'front': False})
-    feasible = [r for r in result if not r['reasons']]
-    for candidate in feasible:
-        candidate['dominators'] = [other['id'] for other in feasible if
-            all(a <= b for a, b in zip(other['vector'], candidate['vector'])) and
-            any(a < b for a, b in zip(other['vector'], candidate['vector']))]
-        candidate['front'] = bool(candidate['vector']) and not candidate['dominators']
     return result
+
+
+def mark_pareto_front(decisions):
+    """Mark the exact front and keep one deterministic witness per dominated row."""
+    vector = lambda row: row['vector']
+    feasible = sorted((r for r in decisions if not r['reasons'] and r['vector']), key=vector)
+    front = []
+    # In lexicographic order, a later distinct vector cannot dominate an earlier
+    # one. By transitivity only front vectors need to be considered. Group equal
+    # vectors so ties all receive the same decision and never dominate each other.
+    for values, tied_rows in groupby(feasible, key=vector):
+        first = next(tied_rows)
+        witness = next((r for r in front if all(a <= b for a, b in zip(vector(r), values))), None)
+        if witness is None:
+            front.append(first)
+            first['front'] = True
+            for row in tied_rows:
+                row['front'] = True
+        else:
+            first['dominators'] = [witness['id']]
+            for row in tied_rows:
+                row['dominators'] = [witness['id']]
+
+
+def select_pareto(rows, settings):
+    decisions = evaluate_criteria(rows, settings)
+    mark_pareto_front(decisions)
+    return decisions
 
 
 PARETO_JS = r'''
@@ -64,10 +89,26 @@ const Pareto = (() => {
       }
       return {id:row.id,reasons,vector,dominators:[],front:false};
     });
-    const feasible = result.filter(r=>!r.reasons.length);
-    for(const r of feasible) {
-      r.dominators=feasible.filter(o=>o.vector.every((v,i)=>v<=r.vector[i]) && o.vector.some((v,i)=>v<r.vector[i])).map(o=>o.id);
-      r.front=r.vector.length>0 && !r.dominators.length;
+    function compare(a, b) {
+      for(let i=0;i<a.length;i++) {
+        if(a[i]<b[i]) return -1;
+        if(a[i]>b[i]) return 1;
+      }
+      return 0;
+    }
+    const feasible = result.filter(r=>!r.reasons.length && r.vector.length)
+                           .sort((a,b)=>compare(a.vector,b.vector));
+    const front = [];
+    let previous = null, witness;
+    // Match the Python sweep: test each distinct vector against the front.
+    for(const row of feasible) {
+      if(previous===null || compare(previous,row.vector)!==0) {
+        witness=front.find(o=>o.vector.every((v,i)=>v<=row.vector[i]));
+        if(witness===undefined) front.push(row);
+        previous=row.vector;
+      }
+      row.front=witness===undefined;
+      if(!row.front) row.dominators=[witness.id];
     }
     return result;
   }

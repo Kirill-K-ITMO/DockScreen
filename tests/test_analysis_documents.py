@@ -61,17 +61,25 @@ def analysis_input(tmp_path):
     return tmp_path, run, criteria, settings
 
 
-def test_smaa_only_and_combined_html_keep_identical_numbers_ties_and_immutable_sources(analysis_input):
+def test_smaa_only_and_combined_html_keep_identical_numbers_ties_and_immutable_sources(analysis_input, monkeypatch):
     from src.analysis.smaa_workflow import run_smaa
     root, run, criteria, settings = analysis_input
     before = {p: p.read_bytes() for p in [run / n for n in
               ['preparation.json', 'results.json', 'summary.json', 'admet.json']] + [criteria, settings]}
     combined = run_smaa(root, run, criteria, settings, target='R', include_pareto=True)
+    def unexpected_front(_):
+        pytest.fail('SMAA-only must skip dominance')
+    monkeypatch.setattr('src.analysis.smaa_workflow.mark_pareto_front', unexpected_front)
     standalone = run_smaa(root, run, criteria, settings, target='R', include_pareto=False)
     assert combined['directory'] != standalone['directory']
     a = load(Path(combined['directory']) / 'results.json')
     b = load(Path(standalone['directory']) / 'results.json')
-    assert a['rows'] == b['rows']
+    pareto_fields = {'pareto_status', 'dominator_ids'}
+    assert [{k: v for k, v in r.items() if k not in pareto_fields} for r in a['rows']] == [
+        {k: v for k, v in r.items() if k not in pareto_fields} for r in b['rows']]
+    assert 'front' not in b['counts']
+    assert all(r[key] is None for r in b['rows'] for key in pareto_fields)
+    assert 'on the front' not in (Path(standalone['directory']) / 'SUMMARY.txt').read_text(encoding='utf-8')
     assert [r['smaa']['expected_rank'] if r['smaa'] else None for r in a['rows']] == [1., 2.5, 2.5, None]
     assert [r['smaa']['top_n_acceptability'] if r['smaa'] else None for r in a['rows']] == [1., .5, .5, None]
     for result in [combined, standalone]:

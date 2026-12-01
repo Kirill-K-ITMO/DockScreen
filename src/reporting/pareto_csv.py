@@ -12,7 +12,7 @@ import uuid
 from src.core.calculation_cache import atomic_json, atomic_write
 from src.reporting.combined import build_combined_data
 from src.reporting.csv_safety import escape_cell, write_csv
-from src.reporting.pareto import select_pareto
+from src.reporting.pareto import PARETO_EXPLANATION, evaluate_criteria, mark_pareto_front
 from src.reporting.document_names import publish_documents
 from src.core.settings_paths import settings_path, editable_settings_path, run_settings_dir
 
@@ -158,7 +158,7 @@ def choose_protocol(data, target, protocol_id=None):
     return protocols[0]
 
 
-def apply_criteria(data, settings, protocol):
+def apply_criteria(data, settings, protocol, *, evaluate_front=True):
     rows = []
     for original in data['rows']:
         dock = original['docking'].get(protocol['target'], {})
@@ -168,7 +168,9 @@ def apply_criteria(data, settings, protocol):
                      'eligible': matched and type(score) in (float, int) and math.isfinite(score),
                      'error': 'Incompatible docking protocol' if dock.get('protocol') and not matched else
                               dock.get('error') or 'No successful docking for the selected protocol'})
-    decisions = select_pareto(rows, settings)
+    decisions = evaluate_criteria(rows, settings)
+    if evaluate_front:
+        mark_pareto_front(decisions)
     return [{**row, 'selection': decision} for row, decision in zip(rows, decisions)]
 
 
@@ -192,6 +194,7 @@ def run_pareto(root, run_dir, criteria_path, *, target, protocol_id=None, preset
                 'source_run': run_dir.name, 'source_sha256': data['source_sha256'],
                 'criteria_sha256': hashlib.sha256(content).hexdigest(), 'criteria': settings,
                 'protocol': protocol, 'counts': counts, 'endpoints': data['endpoints'],
+                'dominance_explanation': PARETO_EXPLANATION,
                 'admet_metadata': data['admet_metadata'],
                 'note': 'Technical selection based on model scores; clinical suitability has not been established.'}
     token = uuid.uuid4().hex
@@ -339,7 +342,7 @@ def _html(document, rows, metrics):
     names = {r['id']: f'{r["name"]} (row {r["row_id"]})' for r in rows}
     for r in rows:
         d = r['selection']
-        status = '; '.join(d['reasons']) if d['reasons'] else 'Pareto front' if d['front'] else 'Dominated by: ' + ', '.join(names[i] for i in d['dominators']) if d['dominators'] else 'Passed constraints; no objectives selected'
+        status = '; '.join(d['reasons']) if d['reasons'] else 'Pareto front' if d['front'] else 'Example dominator: ' + names[d['dominators'][0]] if d['dominators'] else 'Passed constraints; no objectives selected'
         result.append('<tr>' + ''.join(f'<td>{h(v)}</td>' for v in [r['row_id'], r['name'], *[r['values'].get(k) if r['values'].get(k) is not None else 'missing' for k in metrics], status]) + '</tr>')
     result.append('</table></div></section><section><h2>Pareto-front candidate structures</h2>'
         '<p>Brief dossier for each candidate. DILI, ClinTox, hERG and AMES are model toxicity signals, '

@@ -14,11 +14,12 @@ from src.core.calculation_cache import atomic_json, atomic_write
 from src.reporting.combined import build_combined_data
 from src.reporting.csv_safety import escape_cell, write_csv
 from src.reporting.pareto_csv import read_criteria, choose_protocol, apply_criteria
+from src.reporting.pareto import PARETO_EXPLANATION, mark_pareto_front
 from src.version import __version__
 from src.reporting.smaa_html import render_smaa_html
 from src.reporting.document_names import publish_documents
 
-WORKFLOW_VERSION = 'smaa-saved-values-v2-input100k'
+WORKFLOW_VERSION = 'smaa-saved-values-v3'
 WARNING = ('Preference sensitivity analysis with fixed property values. '
            'Scenario fractions are not probabilities of experimental success, '
            'clinical safety or true superiority. Docking is not '
@@ -158,9 +159,11 @@ def run_smaa(root, run_dir, criteria_path, settings_path, *, target, protocol_id
     run, data, criteria_content, criteria, objectives, protocol = _inputs(root, run_dir, criteria_path, target, protocol_id)
     settings_content = _path(root, settings_path).read_bytes()
     settings, options = _read_settings(settings_content, data, criteria_content, objectives, protocol)
-    rows = apply_criteria(data, criteria, protocol)
+    rows = apply_criteria(data, criteria, protocol, evaluate_front=False)
     feasible = [r for r in rows if not r['selection']['reasons']]
     result = analyze_preferences(feasible, settings['scales'], progress=progress, **options)
+    if include_pareto:
+        mark_pareto_front(r['selection'] for r in feasible)
     by_id = {r['id']: r for r in result['rows']}
     active_keys = [s['key'] for s in criteria if s['role'] != 'display']
     output_rows = []
@@ -168,8 +171,8 @@ def run_smaa(root, run_dir, criteria_path, settings_path, *, target, protocol_id
         decision = r['selection']
         output_rows.append({'id': r['id'], 'row_id': r['row_id'], 'name': r['name'], 'smiles': r['smiles'],
                             'values': {k: r['values'].get(k) for k in active_keys},
-                            'pareto_status': 'excluded' if decision['reasons'] else 'front' if decision['front'] else 'dominated',
-                            'exclusion_reasons': decision['reasons'], 'dominator_ids': decision['dominators'],
+                            'pareto_status': ('excluded' if decision['reasons'] else 'front' if decision['front'] else 'dominated') if include_pareto else None,
+                            'exclusion_reasons': decision['reasons'], 'dominator_ids': decision['dominators'] if include_pareto else None,
                             'smaa': by_id.get(r['id'])})
     metadata = {'status': 'complete', 'analysis_mode': 'pareto+smaa' if include_pareto else 'smaa', 'workflow_version': WORKFLOW_VERSION,
                 'application_version': __version__, 'python_version': platform.python_version(),
@@ -177,12 +180,14 @@ def run_smaa(root, run_dir, criteria_path, settings_path, *, target, protocol_id
                 'source_sha256': data['source_sha256'], 'criteria_sha256': _sha(criteria_content),
                 'settings_sha256': _sha(settings_content), 'protocol': protocol, 'criteria': criteria,
                 'scales': settings['scales'], 'configuration': result['configuration'],
-                'counts': {'total': len(rows), 'feasible': len(feasible),
-                           'front': sum(r['selection']['front'] for r in rows)},
+                'counts': {'total': len(rows), 'feasible': len(feasible)},
                 'units': 'acceptability fractions in [0,1]; ranks are 1-based; excluded metrics=null/blank',
                 'warning': WARNING,
                 'scale_limitation': 'clipping can turn raw Pareto dominance into a utility tie; no hidden rescaling',
                 'admet_metadata': data['admet_metadata']}
+    if include_pareto:
+        metadata['counts']['front'] = sum(r['selection']['front'] for r in rows)
+        metadata['dominance_explanation'] = PARETO_EXPLANATION
     parent = run / 'smaa'
     if parent.is_symlink() or (parent.exists() and not parent.resolve().is_relative_to(run)):
         raise ValueError('SMAA output directory must be inside the selected run')
@@ -215,13 +220,13 @@ def run_smaa(root, run_dir, criteria_path, settings_path, *, target, protocol_id
             for r in result['rows']:
                 for rank, value in r['rank_acceptability'].items():
                     writer.writerow([escape_cell(r['id']), int(rank), value])
-        summary = (f'{"Pareto + SMAA" if include_pareto else "SMAA"}: {len(rows)} source rows; {len(feasible)} feasible; '
-                   f'{metadata["counts"]["front"]} on the front.\n'
-                   f'Requested top-{options["top_n"]}; effective top-{result["configuration"]["effective_top_n"]}.\n'
+        summary = (f'{"Pareto + SMAA" if include_pareto else "SMAA"}: {len(rows)} source rows; {len(feasible)} feasible'
+                   + (f'; {metadata["counts"]["front"]} on the front.\n' if include_pareto else '.\n')
+                   + f'Requested top-{options["top_n"]}; effective top-{result["configuration"]["effective_top_n"]}.\n'
                    f'Scenarios requested: {options["iterations"]}; completed: {result["configuration"]["completed_scenarios"]}; seed: {options["seed"]}.\n'
                    f'Dirichlet weights(alpha={[s["alpha"] for s in settings["scales"]]}); this is an explicit assumption.\n'
                    'Scales are fixed; desirability is clipped to 0/1 beyond the anchors.\n'
-                   'All feasible candidates are considered, including dominated candidates.\n'
+                   'All feasible candidates are ranked.\n'
                    'Tied scores share the occupied ranks equally, including the top-N boundary.\n'
                    'Fractions use 0–1 units; excluded rows have empty metrics, not last place.\n'
                    + ('The feasible set is empty; no ranking is assigned.\n' if not feasible else '')
