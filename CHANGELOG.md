@@ -2,6 +2,7 @@
 
 ## 0.5.2 — prepared 2026-12-02
 
+- Defer the optional QSAR deserializer import until after bundle, environment and explicit trust checks, so rejection-path tests also run in base-only installations without dill.
 - Verify retained QSAR backend/source and the complete dependency lock, including VCS dependencies. Reject linked package destinations before updates while retaining normal POSIX venv aliases.
 - Preserve CLI ADMET/QSAR interpreter overrides in the interactive QSAR wizard. Record requested device and explicit non-execution for libraries without usable structures.
 - Stop on resource failures inside row recovery; preserve operation-local device diagnostics and cancellation without changing scientific settings or silently retrying on CPU.

@@ -20,8 +20,8 @@
       "size": 577
     },
     "CHANGELOG.md": {
-      "sha256": "72da6e1fd31b5d8781aa7f5725d28081bc6b5365c54bbf01823330bc41c44731",
-      "size": 8228
+      "sha256": "a9db44cd1513211017c8d1ab9bc667d8650c20fcc0c3afbc05daf68d6174d528",
+      "size": 8407
     },
     "CHECK.cmd": {
       "sha256": "3e0dd21d76562926fd7ca9110612d7ac13e94744b5a47f9ef9e9322babca8aef",
@@ -508,7 +508,7 @@
       "size": 14323
     },
     "src/qsar/worker.py": {
-      "sha256": "21beddbe20ec9b2a31dec3389e9bd15c667e4c50b299c94effdef4ef53c68312",
+      "sha256": "ddc247bd16ddea73c9849064e2913919a2422ee3d7756a6c6534e7e8d507c715",
       "size": 18290
     },
     "src/qsar/workflow.py": {
@@ -760,8 +760,8 @@
       "size": 5229
     },
     "tests/test_qsar_device.py": {
-      "sha256": "8671881d72fe34a0480340b683af39155dec44fbb4b3849cde7098a5becf656b",
-      "size": 6249
+      "sha256": "54e016b174e96f5814cfc110ca6708c45c0a10dd9c3c803791ccc30c194e2b90",
+      "size": 6375
     },
     "tests/test_qsar_error_context.py": {
       "sha256": "4cea2b22680020f605ed8740e950e8eedf8da108731dc72d41832af5fcfb0fb3",

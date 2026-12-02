@@ -210,7 +210,6 @@ def train(request, progress):
 
 
 def load_model(request):
-    import dill
     import numpy as np
     bundle = Path(request['model_dir'])
     manifest = json.loads((bundle/'MANIFEST.json').read_text(encoding='utf-8'))
@@ -239,6 +238,7 @@ def load_model(request):
                 raise ValueError(f'Neural model environment version differs: {package}; use its original environment')
     # The caller has explicitly accepted trusted local serialized code.
     if request.get('trusted_model') is not True: raise ValueError('Explicit trust confirmation required before loading a model')
+    import dill
     with (bundle/'model.pkl').open('rb') as stream: model = dill.load(stream)
     if hasattr(model.predictor,'get_params'):
         params=model.predictor.get_params()

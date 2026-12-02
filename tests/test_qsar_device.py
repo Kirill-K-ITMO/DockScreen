@@ -112,6 +112,8 @@ def test_invalid_structure_cpu_failure_can_remain_local():
     ('2.3.1','2.15.0+cpu','chemprop'),
     ('2.2.1','2.16.0+cpu','torch')])
 def test_neural_environment_guard_allows_build_suffix_only(tmp_path,monkeypatch,chemprop,torch_version,error):
+    # Compatibility/trust checks must run without the optional deserializer.
+    monkeypatch.setitem(sys.modules,'dill',None)
     versions={name:'same' for name in worker.CORE}
     versions.update(chemprop='2.2.1',torch='2.15.0+cpu')
     metadata={'kind':'dockscreen_qsar_model','schema':1,'algorithm':'ChemPropRegressor',
