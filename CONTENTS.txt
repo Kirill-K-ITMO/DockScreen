@@ -28,6 +28,7 @@ docs/admet.md
 docs/affinity_estimates.md
 docs/csv_analysis.md
 docs/dependency_inventory.json
+docs/environment_device.md
 docs/example_checksums.json
 docs/licensing.md
 docs/pareto_csv.md
@@ -77,6 +78,7 @@ scripts/windows_bundle.py
 settings/PARETO_CRITERIA.csv
 settings/app_settings.json
 settings/cpu_settings.json
+settings/docking-admet-lock-windows-py312.txt
 settings/examples/ligand_import.json
 settings/qsartuna-lock-windows-py312.txt
 settings/qsartuna_environment.json
@@ -101,6 +103,7 @@ src/core/database.py
 src/core/preflight.py
 src/core/project.py
 src/core/settings_paths.py
+src/core/torch_device.py
 src/docking/__init__.py
 src/docking/affinity.py
 src/docking/targets.py
@@ -118,6 +121,7 @@ src/qsar/fitting.py
 src/qsar/interface.py
 src/qsar/recovery.py
 src/qsar/runtime.py
+src/qsar/runtime_worker.py
 src/qsar/screening_menu.py
 src/qsar/screening_results.py
 src/qsar/streaming.py
@@ -152,11 +156,14 @@ src/version.py
 tests/conftest.py
 tests/test_admet_acceptance.py
 tests/test_admet_cli.py
+tests/test_admet_device.py
 tests/test_admet_menu_runs.py
 tests/test_admet_pipeline.py
 tests/test_admet_progress_ui.py
 tests/test_affinity_notes.py
 tests/test_analysis_documents.py
+tests/test_audit_ranking_regressions.py
+tests/test_audit_reliability_regressions.py
 tests/test_branding.py
 tests/test_cache.py
 tests/test_cache_menu.py
@@ -168,16 +175,22 @@ tests/test_csv_safety.py
 tests/test_default_pareto_v2.py
 tests/test_docking_admet_reports.py
 tests/test_english_interface.py
+tests/test_environment_retention_safety.py
 tests/test_git_release.py
 tests/test_hits_export.py
 tests/test_input_limit_100k.py
+tests/test_installer_devices.py
 tests/test_installer_review.py
 tests/test_ligand_preparation.py
+tests/test_menu_and_empty_device.py
 tests/test_pareto_csv.py
 tests/test_pareto_selection.py
 tests/test_preflight_portability.py
+tests/test_qsar_audit_regressions.py
 tests/test_qsar_classification.py
 tests/test_qsar_data.py
+tests/test_qsar_device.py
+tests/test_qsar_error_context.py
 tests/test_qsar_expanded.py
 tests/test_qsar_progress_io.py
 tests/test_qsar_recovery.py
@@ -185,6 +198,7 @@ tests/test_qsar_runtime.py
 tests/test_qsar_workflow.py
 tests/test_release_review.py
 tests/test_report_views.py
+tests/test_route_audit_regressions.py
 tests/test_run_provenance.py
 tests/test_sa_categories.py
 tests/test_screening_interface.py
@@ -193,6 +207,7 @@ tests/test_settings_layout.py
 tests/test_smaa_engine.py
 tests/test_smaa_workflow.py
 tests/test_targets_timeout.py
+tests/test_torch_device.py
 tests/test_unified_install.py
 tests/test_update_acceptance.py
 tests/test_verification_layout.py

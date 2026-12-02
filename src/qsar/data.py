@@ -233,10 +233,25 @@ def stratified_groups(samples, fractions, seed):
     targets = [[fraction*total for total in totals] for fraction in fractions]
     best = None
     rng = random.Random(seed)
-    for _ in range(16):
+    # Keep successful historical allocations unchanged. If fractional targets
+    # round a rare class out of a part, reserve one member of each class first
+    # and retry with class-presence targets and rare-class groups first.
+    for attempt in range(32):
+        if attempt == 16:
+            if best is not None: break
+            if any(total < len(fractions) for total in totals): break
+            for label, total in enumerate(totals):
+                original = [fraction*total for fraction in fractions]
+                deficit = sum(max(0, 1-value) for value in original)
+                excess = sum(max(0, value-1) for value in original)
+                for part, value in enumerate(original):
+                    targets[part][label] = max(1, value) - (deficit*(value-1)/excess if value>1 and excess else 0)
         groups = sorted(members)
         rng.shuffle(groups)
-        groups.sort(key=lambda group: (-sum(members[group]),-max(members[group])))
+        if attempt < 16:
+            groups.sort(key=lambda group: (-sum(members[group]),-max(members[group])))
+        else:
+            groups.sort(key=lambda group: (-max(members[group][k]/totals[k] for k in (0,1)), -sum(members[group])))
         counts = [[0,0] for _ in fractions]
         group_counts = [0]*len(fractions)
         mapping = {}
@@ -292,6 +307,7 @@ def partitions(samples, validation, task='regression'):
             'final_inner_folds': folds(train, validation['inner_folds'], validation['seed'] + 200,task),
             'policy': 'seeded connectivity groups; stereoisomers stay together; no scaffold extrapolation claim'}
     if task == 'classification':
+        result['allocation_method'] = 'grouped-stratification-v2-class-presence-fallback'
         result['policy'] = 'seeded grouped stratification; minimize class-count deviation; whole connectivity groups; ratios approximate when indivisible'
         result['class_distributions'] = {'prepared':class_distribution(samples),'train':class_distribution(train),'test':class_distribution(test)}
         maps = {'outer':outer,'final_inner':result['final_inner_folds'],**{'inner-'+k:m for k,m in inner.items()}}

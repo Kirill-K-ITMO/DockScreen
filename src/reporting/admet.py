@@ -16,6 +16,7 @@ def report_context(root, run_dir):
     data = build_combined_data(root, run_dir)
     return {'endpoints': {k:v for k,v in data['endpoints'].items() if k != 'docking_score'},
             'metadata': data['admet_metadata'], 'source_sha256': data['source_sha256'],
+            'targets': list(dict.fromkeys(p['target'] for p in data['protocols'])),
             'by_label': {r['label']: {'row_id': r['row_id'], 'name': r['name'], 'smiles': r['smiles'],
                 'status': r['admet_status'], 'error': r.get('admet_error'), 'values': r['values']}
                 for r in data['rows']}}

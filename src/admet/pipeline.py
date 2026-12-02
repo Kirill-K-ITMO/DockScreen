@@ -11,6 +11,7 @@ import time
 
 from src.core.calculation_cache import atomic_json, fingerprint, molecule_identity
 from src.reporting.csv_safety import write_csv
+from src.core.torch_device import requested_device
 
 POLICY = {
     'version': 1, 'canonicalization': 'RDKit canonical isomeric SMILES; atom-map labels removed',
@@ -52,7 +53,7 @@ def _invoke(python, request, timeout, work_dir):
         req, resp, log = (Path(folder) / name for name in ('request.json', 'response.json', 'worker.log'))
         status=Path(folder)/'progress.json'
         req.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding='utf-8')
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES='', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1',
+        env = dict(os.environ, OMP_NUM_THREADS='1', MKL_NUM_THREADS='1',
                    OPENBLAS_NUM_THREADS='1', PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1',
                    MPLCONFIGDIR=str(Path(folder) / 'matplotlib'), TEMP=str(folder), TMP=str(folder))
         last_event=None
@@ -95,14 +96,14 @@ def _invoke(python, request, timeout, work_dir):
                     raise
                 process.wait()
         except FileNotFoundError as error:
-            raise RuntimeError('ADMET Python is unavailable. Run python scripts/install.py --admet and select .venv-admet Python.') from error
+            raise RuntimeError('ADMET Python is unavailable. Run python scripts/install.py --admet and select .venv Python.') from error
         if process.returncode != 0 or not resp.is_file():
             detail = log.read_text(encoding='utf-8', errors='replace')[-4000:]
             raise RuntimeError(f'ADMET worker failed (exit {process.returncode}): {detail}')
         document = json.loads(resp.read_text(encoding='utf-8'))
         if document.get('error'):
             raise RuntimeError('ADMET environment/model error: ' + str(document['error']) +
-                               '. Use the separate environment from python scripts/install.py --admet.')
+                               '. Install optional ADMET in the main environment with python scripts/install.py --admet.')
         return document
 
 
@@ -164,13 +165,14 @@ def _save(run_dir, document):
 
 
 def _enrich_run(root, run_dir, *, python_executable=None, batch_size=16, timeout=600,
-               top_n=None, target=None, progress=None):
+               top_n=None, target=None, progress=None, torch_device=None):
     """Append independent ADMET artifacts. Returns paths/counts; errors stay in ADMET.
 
     timeout applies to each worker invocation (probe, then prediction of all missing
     structures). No molecular structures are sent to an external service.
     """
     root = Path(root).resolve()
+    mode = requested_device(root, torch_device)
     run_dir = Path(run_dir)
     if not run_dir.is_absolute():
         run_dir = root / run_dir
@@ -190,7 +192,7 @@ def _enrich_run(root, run_dir, *, python_executable=None, batch_size=16, timeout
     if len({row['row_id'] for row in rows}) != len(rows):
         raise ValueError('Screening row IDs must be unique')
     selected = _selected_rows(rows, results, top_n, target)
-    python = python_executable or root / '.venv-admet' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    python = python_executable or root / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     work_dir = root / '.calculation_cache/admet-v1'
     work_dir.mkdir(parents=True, exist_ok=True)
     from rdkit import rdBase
@@ -201,6 +203,7 @@ def _enrich_run(root, run_dir, *, python_executable=None, batch_size=16, timeout
         'input_sha256': {name: hashlib.sha256((run_dir / name).read_bytes()).hexdigest()
                          for name in ('preparation.json', 'results.json', 'summary.json') if (run_dir / name).is_file()},
         'batch_size': batch_size, 'timeout_seconds_per_worker': timeout,
+        'torch_device': {'requested': mode, 'device': None},
         'uncertainty': 'not estimated', 'network': 'no structures submitted; local inference only'},
         'endpoints': {}, 'rows': []}
     progress.update('validation',completed=0,total=len(rows))
@@ -227,7 +230,8 @@ def _enrich_run(root, run_dir, *, python_executable=None, batch_size=16, timeout
     if groups:
         try:
             progress.update('checking_environment')
-            provenance = _invoke(python, {'action': 'probe', '_progress_callback': lambda event: progress.update(event['stage'])}, timeout, work_dir)
+            provenance = _invoke(python, {'action': 'probe', 'torch_device': mode,
+                '_progress_callback': lambda event: progress.update(event['stage'])}, timeout, work_dir)
             if not isinstance(provenance.get('metadata'), dict) or not isinstance(provenance.get('endpoints'), dict):
                 raise RuntimeError('Invalid ADMET worker provenance')
             document['metadata'].update(provenance['metadata'])
@@ -261,6 +265,7 @@ def _enrich_run(root, run_dir, *, python_executable=None, batch_size=16, timeout
                     else: progress.update(event['stage'],cache_hits=cache_hits)
                 progress.update('checking_environment',cache_hits=cache_hits)
                 response = _invoke(python, {'_progress_callback':worker_progress,'action': 'predict', 'smiles': missing,
+                    'torch_device': mode,
                     'batch_size': batch_size, 'provenance': provenance}, timeout, work_dir)
                 if any(response.get(k) != provenance[k] for k in ('metadata', 'endpoints')):
                     raise RuntimeError('ADMET prediction provenance differs from probe')
@@ -306,8 +311,8 @@ def _valid_prediction(prediction):
 
 
 def enrich_run(root, run_dir, *, python_executable=None, batch_size=16, timeout=600,
-               top_n=None, target=None):
+               top_n=None, target=None, torch_device=None):
     from src.ui.admet_progress import AdmetProgress
     with AdmetProgress() as progress:
         return _enrich_run(root, run_dir, python_executable=python_executable,
-            batch_size=batch_size,timeout=timeout,top_n=top_n,target=target,progress=progress)
+            batch_size=batch_size,timeout=timeout,top_n=top_n,target=target,progress=progress,torch_device=torch_device)

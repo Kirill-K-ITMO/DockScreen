@@ -6,10 +6,11 @@ under the chosen preferences, not experimental or clinical success probabilities
 import math
 import platform
 from collections.abc import Mapping
+from fractions import Fraction
 
 import numpy as np
 
-ENGINE_VERSION = 'smaa-preferences-v1'
+ENGINE_VERSION = 'smaa-preferences-v2'
 MAX_CANDIDATES = 100000
 MAX_OBJECTIVES = 64
 MAX_ITERATIONS = 100000
@@ -95,6 +96,27 @@ def utility_matrix(rows, scales):
     return matrix
 
 
+def _scenario_batches(utilities, alpha, iterations, seed, batch_size):
+    """Replayable fixed-RNG scores and exact tie intervals, without rank history."""
+    n = len(utilities)
+    index = np.arange(n)
+    rng = np.random.Generator(np.random.PCG64(seed))
+    for start in range(0, iterations, batch_size):
+        size = min(batch_size, iterations - start)
+        weights = rng.dirichlet(alpha, size=size)
+        # No BLAS-dependent change of reduction with candidate ordering.
+        scores = np.einsum('sj,ij->si', weights, utilities, optimize=False)
+        order = np.argsort(-scores, axis=1, kind='stable')
+        ordered = np.take_along_axis(scores, order, axis=1)
+        different = ordered[:, 1:] != ordered[:, :-1]
+        left = np.maximum.accumulate(np.where(np.column_stack((np.ones(size, bool), different)), index, 0), axis=1)
+        right = np.minimum.accumulate(np.where(np.column_stack((different, np.ones(size, bool))), index, n - 1)[:, ::-1], axis=1)[:, ::-1]
+        lo, hi = np.empty_like(order), np.empty_like(order)
+        np.put_along_axis(lo, order, left, axis=1)
+        np.put_along_axis(hi, order, right, axis=1)
+        yield start, weights, lo, hi
+
+
 def analyze_preferences(rows, scales, *, iterations=10000, seed=42, top_n=10,
                         rank_quantiles=(.05, .95), batch_size=64, progress=None):
     """Rank every supplied feasible row; exact ties share occupied rank slots.
@@ -143,6 +165,7 @@ def analyze_preferences(rows, scales, *, iterations=10000, seed=42, top_n=10,
               'tie_policy': 'exact float64 score ties share all occupied rank slots uniformly',
               'score_summation': 'numpy.einsum optimize=False, fixed objective order',
               'rank_quantiles': list(rank_quantiles), 'quantile_method': 'inverse_discrete_cdf',
+              'quantile_boundary': 'exact rational scenario CDF; decimal value of requested quantile',
               'scale_extrapolation': 'clamp utility to [0,1] at anchors',
               'mc_se_method': 'sqrt(population variance of per-scenario fractional credit / iterations)',
               'batch_size': batch_size, 'rank_scope': 'all feasible input rows; no Pareto prefilter',
@@ -154,25 +177,13 @@ def analyze_preferences(rows, scales, *, iterations=10000, seed=42, top_n=10,
         progress(0, iterations if n else 0)
     if not n:
         return {'configuration': config, 'rows': []}
-    rng = np.random.Generator(np.random.PCG64(seed))
     rank_diff = np.zeros((n, n + 1), dtype=np.float64)
     win_weights = np.zeros((n, m), dtype=np.float64)
     top_sum, top_square = np.zeros(n), np.zeros(n)
     first_sum, first_square = np.zeros(n), np.zeros(n)
     index = np.arange(n)
-    for start in range(0, iterations, batch_size):
-        size = min(batch_size, iterations - start)
-        weights = rng.dirichlet(config['alpha'], size=size)
-        # No BLAS-dependent change of reduction with candidate ordering.
-        scores = np.einsum('sj,ij->si', weights, utilities, optimize=False)
-        order = np.argsort(-scores, axis=1, kind='stable')
-        ordered = np.take_along_axis(scores, order, axis=1)
-        different = ordered[:, 1:] != ordered[:, :-1]
-        left = np.maximum.accumulate(np.where(np.column_stack((np.ones(size, bool), different)), index, 0), axis=1)
-        right = np.minimum.accumulate(np.where(np.column_stack((different, np.ones(size, bool))), index, n - 1)[:, ::-1], axis=1)[:, ::-1]
-        lo, hi = np.empty_like(order), np.empty_like(order)
-        np.put_along_axis(lo, order, left, axis=1)
-        np.put_along_axis(hi, order, right, axis=1)
+    for start, weights, lo, hi in _scenario_batches(utilities, config['alpha'], iterations, seed, batch_size):
+        size = len(weights)
         credit = 1. / (hi - lo + 1)
         candidate_indices = np.broadcast_to(index, lo.shape)
         np.add.at(rank_diff, (candidate_indices.ravel(), lo.ravel()), credit.ravel())
@@ -190,13 +201,44 @@ def analyze_preferences(rows, scales, *, iterations=10000, seed=42, top_n=10,
     probabilities = np.maximum(np.cumsum(rank_diff[:, :n], axis=1), 0)
     del rank_diff
     probabilities /= probabilities.sum(axis=1, keepdims=True)
+    # Floating accumulation cannot decide an inverse CDF exactly at a boundary.
+    # Resolve ambiguous boundaries using integer counts of rational scenario CDF
+    # credits. Replay retains O(n**2) memory instead of tie-interval histories.
+    # This recomputes only preference scores on fixed properties, never docking.
+    cumulative_rows = np.cumsum(probabilities, axis=1)
+    cumulative_rows[:, -1] = 1.
+    queries = set((*rank_quantiles, .05, .5, .95))
+    tolerance = 32 * np.finfo(float).eps * iterations * max(1, n)
+    boundary_counts = {}
+    for i in range(n):
+        for q in queries:
+            for k in np.flatnonzero(np.abs(cumulative_rows[i] - q) <= tolerance):
+                boundary_counts.setdefault((i, int(k) + 1), {})
+    # Identical utility vectors share every slot in every scenario. Resolve
+    # their CDF analytically rather than replaying many identical tie groups.
+    uniform_ranks = n == 1 or np.all(utilities == utilities[0])
+    if boundary_counts and not uniform_ranks:
+        for _, _, lo, hi in _scenario_batches(utilities, config['alpha'], iterations, seed, batch_size):
+            for (i, k), counts in boundary_counts.items():
+                widths = hi[:, i] - lo[:, i] + 1
+                numerators = np.clip(k - lo[:, i], 0, widths)
+                for width in np.unique(widths):
+                    counts[int(width)] = counts.get(int(width), 0) + int(numerators[widths == width].sum())
+    exact_cdf = ({key: Fraction(key[1], n) for key in boundary_counts} if uniform_ranks else
+                 {key: sum((Fraction(num, width) for width, num in counts.items()), Fraction()) / iterations
+                  for key, counts in boundary_counts.items()})
     result = []
     for i, row in enumerate(rows):
         p = probabilities[i]
-        cumulative = np.cumsum(p)
-        cumulative[-1] = 1.  # Avoid a spurious n+1 from floating-point drift.
+        cumulative = cumulative_rows[i]
         def quantile(q):
-            return min(n, int(np.searchsorted(cumulative, q, side='left')) + 1)
+            rank = min(n, int(np.searchsorted(cumulative, q, side='left')) + 1)
+            threshold = Fraction(str(q))
+            while rank > 1 and (i, rank - 1) in exact_cdf and exact_cdf[i, rank - 1] >= threshold:
+                rank -= 1
+            while rank < n and (i, rank) in exact_cdf and exact_cdf[i, rank] < threshold:
+                rank += 1
+            return rank
         first = float(p[0])
         mean_top = min(1., max(0., float(top_sum[i] / iterations)))
         first_mean = float(first_sum[i] / iterations)

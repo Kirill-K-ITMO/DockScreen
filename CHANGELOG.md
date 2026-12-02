@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2 — prepared 2026-12-02
+
+- Verify retained QSAR backend/source and the complete dependency lock, including VCS dependencies. Reject linked package destinations before updates while retaining normal POSIX venv aliases.
+- Preserve CLI ADMET/QSAR interpreter overrides in the interactive QSAR wizard. Record requested device and explicit non-execution for libraries without usable structures.
+- Stop on resource failures inside row recovery; preserve operation-local device diagnostics and cancellation without changing scientific settings or silently retrying on CPU.
+
+- Share docking and optional ADMET in the main environment with RDKit 2026.3.6 / NumPy 1.26.4 / SciPy 1.16.0 and a resolved Windows dependency lock. QSARtuna remains isolated: its Jazzy dependency pins RDKit 2024.3.1, conflicting with ADMET-AI 2.0.1.
+- Separate PyTorch wheel selection (`--torch-build cpu|cu132`) from runtime `--torch-device auto|gpu|cpu` and persistent menu19 settings. Preserve external GPU visibility, record requested/actual execution in provenance/cache identities, and report unavailable CUDA or compute failures without a CPU retry. Vina remains a CPU engine.
+- Record QSAR fitting/device method v4. Old bundles retain guarded inference compatibility in their matching environments; old fitting checkpoints are not mixed with the new method. CUDA execution and full cross-platform installation are not claimed as validated.
+
+- Reject conflicting saved candidate identities; retain missing-score identities and targets in Docking+ADMET reports, and hash task outcomes used by analysis.
+- Correct SMAA discrete rank quantiles at tied CDF boundaries (preference engine v2); fixed properties, scoring, scales and symmetric tie sharing are preserved. Existing analyses are not rewritten.
+- Preserve training CSV decoding sidecars, support rare-class grouped partitions when the previous allocator fails, guard held-out selection after missing receipts, and recover interrupted training only after establishing that its worker stopped.
+- Preserve signed numeric QSAR predictions in docking handoff, count score bins by their published half-open boundaries (distribution v2), and treat malformed ADMET cache records as local misses.
+- Export completed CSV imports with named documents and their index, retain unknown scoring in imported HITS, refresh parameter catalogues, and close interrupted cache attempts even when reusing an earlier successful result.
+
 ## 0.5.1 — prepared 2026-11-30
 
 - English application text throughout menus, validation errors, generated HTML reports, summaries, tooltips, ADMET tabs and Pareto/SMAA explanations.

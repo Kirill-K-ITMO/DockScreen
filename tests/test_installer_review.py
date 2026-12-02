@@ -23,12 +23,13 @@ def installer():
     return module('installer_independent_review', ROOT / 'scripts/install.py')
 
 
-def test_single_dependency_source_preserves_incompatible_rdkit_groups_and_pytest_configuration():
+def test_single_dependency_source_shares_docking_admet_rdkit_and_pytest_configuration():
     import tomllib
     install = installer()
     groups = install.dependency_groups(ROOT)
     assert 'rdkit==2026.3.6' in groups['docking']
-    assert 'rdkit==2026.9.2' in groups['admet']
+    assert 'rdkit==2026.3.6' in groups['admet']
+    assert 'numpy==1.26.4' in groups['docking']
     assert groups['test'] == ['pytest==9.1.1']
     with (ROOT / 'pyproject.toml').open('rb') as stream:
         document = tomllib.load(stream)
@@ -49,7 +50,7 @@ def test_installer_dry_run_cannot_create_environment_or_invoke_network(tmp_path,
 def test_shared_admet_destination_rejects_entire_plan_before_other_environment_is_touched(tmp_path, monkeypatch):
     install = installer()
     original_lstat = Path.lstat
-    shared = tmp_path / '.venv-admet'
+    shared = tmp_path / '.venv'
     def simulated_reparse(path, *args, **kwargs):
         if path == shared:
             return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400)
@@ -57,6 +58,8 @@ def test_shared_admet_destination_rejects_entire_plan_before_other_environment_i
     def prohibited(*args, **kwargs): raise AssertionError('no environment may be touched before all destinations are checked')
     monkeypatch.setattr(Path, 'lstat', simulated_reparse)
     monkeypatch.setattr(install, 'ROOT', tmp_path)
+    (tmp_path/'settings').mkdir()
+    (tmp_path/'settings/docking-admet-lock-windows-py312.txt').write_text('# fixture\n')
     monkeypatch.setattr(install, 'dependency_groups', lambda: {'docking': ['numpy==2.3.5'], 'admet': ['torch==2.15.0'], 'test': []})
     monkeypatch.setattr(install, 'install_environment', prohibited)
     assert install.main(['--admet']) == 1
@@ -83,7 +86,7 @@ def test_source_release_does_not_package_arbitrary_user_settings(tmp_path, monke
     for field in ['FILES', 'DOCUMENTS', 'ASSETS', 'DATA']:
         monkeypatch.setattr(release, field, [])
     for name in ['app_settings.json', 'cpu_settings.json', 'PARETO_CRITERIA.csv',
-                 'qsartuna_environment.json', 'qsartuna-lock-windows-py312.txt', 'screening_workflow.json',
+                 'qsartuna_environment.json', 'qsartuna-lock-windows-py312.txt', 'docking-admet-lock-windows-py312.txt', 'screening_workflow.json',
                  'examples/ligand_import.json', 'receptors/JAK1_3EYG.txt', 'receptors/JAK2_6BBV.txt']:
         p = tmp_path / 'settings' / name
         p.parent.mkdir(parents=True, exist_ok=True)

@@ -10,17 +10,24 @@ def distribution(db,classification):
     count,low,high=db.execute("SELECT COUNT(*),MIN(score),MAX(score) FROM rows WHERE status='success'").fetchone()
     if classification:
         bins=[{'lower':i/10,'upper':(i+1)/10,'upper_inclusive':i==9,'count':0} for i in range(10)]
-        for bucket,n in db.execute("SELECT MIN(9,CAST(score*10 AS INTEGER)),COUNT(*) FROM rows WHERE status='success' GROUP BY 1"):
-            bins[bucket]['count']=n
     elif not count:bins=[]
     elif low==high:bins=[{'lower':low,'upper':high,'upper_inclusive':True,'count':count}]
     else:
         width=(high-low)/10
         bins=[{'lower':low+i*width,'upper':high if i==9 else low+(i+1)*width,'upper_inclusive':i==9,'count':0} for i in range(10)]
-        for bucket,n in db.execute("SELECT MIN(9,MAX(0,CAST((score-?)/? AS INTEGER))),COUNT(*) FROM rows WHERE status='success' GROUP BY 1",(low,width)):
-            bins[bucket]['count']=n
+    if bins:
+        # Compare with the published edges directly: arithmetic bucket indices can
+        # round an adjacent IEEE float across an otherwise exact boundary.
+        terms=[];parameters=[]
+        for item in bins:
+            upper_operator='<=' if item['upper_inclusive'] else '<'
+            terms.append(f'COALESCE(SUM(CASE WHEN score>=? AND score{upper_operator}? THEN 1 ELSE 0 END),0)')
+            parameters.extend((item['lower'],item['upper']))
+        counts=db.execute("SELECT "+','.join(terms)+" FROM rows WHERE status='success'",parameters).fetchone()
+        for item,n in zip(bins,counts):item['count']=n
     for item in bins:item['fraction']=item['count']/count if count else 0
     return {'population':'all successful predictions before selection filters','successful_rows':count,'bins':bins,
+            'method':'dockscreen-score-distribution-v2','implementation_sha256':file_sha(__file__),
             'boundaries':'lower inclusive; upper exclusive except last bin; regression uses fixed observed range'}
 
 
@@ -90,7 +97,9 @@ def docking_candidates(root,run,threshold,direction='max',*,destination=None,exp
             if not math.isfinite(score):raise ValueError('Nonfinite saved prediction')
             if (score>=threshold if direction=='max' else score<=threshold):
                 count+=1
-                if outgoing:outgoing.row(row)
+                # CSVInput yields text; restore the known numeric field before
+                # the safe CSV writer checks formula-like text cells.
+                if outgoing:outgoing.row({**row,column:score})
     if file_sha(source)!=sha:raise ValueError('Saved predictions changed during selection')
     return {'selected_rows':count,**notes}
 

@@ -23,9 +23,12 @@ def train(request,progress):
     from optunaz.model_writer import wrap_model
     from optunaz.three_step_opt_build_merge import run_study
     from threadpoolctl import threadpool_limits
-    from src.qsar.worker import probe,save,digest,metrics,score_summary,search_parameters,predict_values
+    from src.qsar.worker import probe,save,digest,metrics,score_summary,search_parameters,predict_values,execution_device,fatal_compute_error,annotate_device_error
 
-    provenance=probe(request.get('environment_profile'))
+    device_mode=request.get('torch_device','auto')
+    neural=any(name.startswith('ChemProp') for name in request['settings']['search']['models'])
+    provenance=probe(request.get('environment_profile'),device_mode=device_mode,neural=neural)
+    device=provenance['torch_device']
     directory=Path(request['output_dir']);directory.mkdir(parents=True,exist_ok=False)
     settings,samples,splits=request['settings'],request['samples'],request['splits']
     validation,search=settings['validation'],settings['search']
@@ -104,8 +107,8 @@ def train(request,progress):
                     X,_=features(name)
                     actual,predicted,fold_scores=[],[],[]
                     for a,b in inner:
-                        fitted=fit_algorithm(algorithm,X,y,a,samples,phase_seed,threads,task,name,location)
-                        values=predict_values(fitted,X[b],task)
+                        fitted=fit_algorithm(algorithm,X,y,a,samples,phase_seed,threads,task,name,location,device=device)
+                        values=predict_values(fitted,X[b],task,device=device)
                         fold_scores.append(metrics(y[b],values,task,cutoff))
                         actual.extend(y[b]);predicted.extend(values)
                     trial.set_user_attr('build_algorithm',serialize(algorithm))
@@ -113,6 +116,7 @@ def train(request,progress):
                     score=metrics(actual,predicted,task,cutoff)[primary]
                     return score if task=='classification' else -score**2
                 except Exception as error:
+                    if fatal_compute_error(error,device) and family.startswith('ChemProp'):raise
                     traceback.print_exc();trial.set_user_attr('failure',str(error))
                     raise optuna.TrialPruned(str(error)) from error
                 finally:
@@ -128,11 +132,12 @@ def train(request,progress):
         algorithm=deserialize(AnyAlgorithm,best.user_attrs['build_algorithm'])
         name=best.user_attrs['feature_set'];X,descriptor=features(name)
         save(location/'best_algorithm.json',{'algorithm':serialize(algorithm),'feature_set':name,'descriptor':serialize(descriptor)})
-        return fit_algorithm(algorithm,X,y,indices,samples,phase_seed,threads,task,name,location),descriptor,name,serialize(algorithm)
+        return fit_algorithm(algorithm,X,y,indices,samples,phase_seed,threads,task,name,location,device=device),descriptor,name,serialize(algorithm)
 
     with threadpool_limits(limits=threads):
         for family in search['models']:
             started=time.monotonic();family_dir=directory/family
+            device=execution_device(device_mode,neural=family.startswith('ChemProp'))
             if family in reused:
                 shutil.copytree(Path(request['resume_from'])/family,family_dir)
                 from src.qsar.workflow import check_bundle
@@ -148,7 +153,7 @@ def train(request,progress):
                     a=[i for i,s in enumerate(samples) if splits['outer_folds'][str(s['sample_id'])]!=fold]
                     b=[i for i,s in enumerate(samples) if splits['outer_folds'][str(s['sample_id'])]==fold]
                     model,descriptor,feature,_=tune(family,a,splits['inner_folds'][str(fold)],family_dir/f'outer-{fold}',(seed+fold+1)%4294967296,fold)
-                    values=predict_values(model,features(feature)[0][b],task)
+                    values=predict_values(model,features(feature)[0][b],task,device=device)
                     fold_scores.append(metrics(y[b],values,task,cutoff));selected_features.append(feature)
                     oof.extend({'sample_id':samples[i]['sample_id'],'outer_fold':fold,'actual':float(y[i]),'predicted':float(p),'feature_set':feature} for i,p in zip(b,values))
                 model,descriptor,feature,algorithm=tune(family,list(range(len(samples))),splits['final_inner_folds'],family_dir/'final',(seed+200)%4294967296,'final')
@@ -156,6 +161,8 @@ def train(request,progress):
                 wrapped=wrap_model(model,descriptor,ModelMode.CLASSIFICATION if task=='classification' else ModelMode.REGRESSION,metadata=None)
                 with (bundle/'model.pkl').open('wb') as stream:dill.dump(wrapped,stream)
                 data=settings['data']
+                family_device=device
+                family_provenance={**provenance,'torch_device':family_device}
                 metadata={'schema':1,'kind':'dockscreen_qsar_model','task':task,'algorithm':family,'algorithm_config':algorithm,
                     'feature_set':feature,'feature_config':serialize(descriptor),'feature_search':features_for(settings,family),
                     'preprocessing':'fold-local StandardScaler where applicable; saved in predictor',
@@ -163,14 +170,17 @@ def train(request,progress):
                     'output_units':'classifier_score_0_1' if task=='classification' else 'p'+data['endpoint'] if data['transform']=='pActivity' else data['units'],
                     'preparation':data,'classification':settings.get('classification') if task=='classification' else None,
                     'trained_on':'training_only','no_train_test_merge':True,'preparation_environment':request['preparation_environment'],
-                    'training_sample_ids':[s['sample_id'] for s in samples],'provenance':provenance,'input_hashes':request['input_hashes']}
+                    'training_sample_ids':[s['sample_id'] for s in samples],'provenance':family_provenance,'input_hashes':request['input_hashes']}
                 save(bundle/'metadata.json',metadata)
                 save(bundle/'MANIFEST.json',{'schema':1,'files':{n:digest(bundle/n) for n in ('model.pkl','metadata.json')}})
                 pooled=metrics([r['actual'] for r in oof],[r['predicted'] for r in oof],task,cutoff)
                 result={'model_id':family,'status':'success','features':feature,'outer_features':selected_features,'task':task,
                     'pooled_outer_cv':pooled,'folds':fold_scores,**score_summary(fold_scores,task),'oof_predictions':oof,
-                    'model_relative':f'{family}/model','seconds':time.monotonic()-started}
-            except Exception as error:
+                    'model_relative':f'{family}/model','seconds':time.monotonic()-started,'torch_device':family_device}
+            except BaseException as error:
+                annotate_device_error(error,device)
+                if not isinstance(error,Exception):raise
+                if fatal_compute_error(error,device) and family.startswith('ChemProp'):raise
                 traceback.print_exc();result={'model_id':family,'status':'failed','error':str(error),'seconds':time.monotonic()-started}
             results.append(result);save(directory/'comparison.json',{'models':results,'provenance':provenance})
     successful=[m for m in results if m['status']=='success']

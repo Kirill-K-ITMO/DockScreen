@@ -9,6 +9,12 @@ import pytest
 ROOT=Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def dependency_lock_fixture(tmp_path):
+    (tmp_path/'settings').mkdir(exist_ok=True)
+    (tmp_path/'settings/docking-admet-lock-windows-py312.txt').write_text('# test fixture\n')
+
+
 def installer():
     spec=importlib.util.spec_from_file_location('unified_installer_test',ROOT/'scripts/install.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
@@ -27,7 +33,8 @@ def test_unified_plan_selects_components_and_passes_options(tmp_path,monkeypatch
     monkeypatch.setattr(install_qsar,'prepare_plan',lambda root:{'folder':root/'.venv-qsar'})
     monkeypatch.setattr(install_qsar,'install_prepared',lambda plan,**kwargs:calls.append((plan['folder'].name,None,kwargs)))
     assert install.main([*flags,'--dry-run'])==0
-    assert [c[0] for c in calls]==['.venv']+(['.venv-admet'] if admet else [])+(['.venv-qsar'] if qsar else [])
+    assert [c[0] for c in calls]==['.venv']+(['.venv-qsar'] if qsar else [])
+    assert ('torch==2' in calls[0][1]) == admet
     assert all(c[2]['dry_run'] for c in calls)
     assert all(c[2]['update_existing']==('--update-existing' in flags) for c in calls)
     assert ('pytest==3' in calls[0][1])==('--test' in flags)

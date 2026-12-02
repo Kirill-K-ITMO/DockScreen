@@ -105,7 +105,10 @@ def dispatch(args, root):
             app=DockScreenApp(root)
             try:docking_menu(app,console,library_path=library,source_metadata=provenance)
             finally:app.close()
-        menu(root, console,docking_callback=docking_callback)
+        menu(root, console,docking_callback=docking_callback,
+             qsar_python=path(root,args.qsar_python) if args.qsar_python else None,
+             admet_python=path(root,args.admet_python) if args.admet_python else None,
+             qsar_timeout=args.qsar_timeout)
         return 0
     common = {'python': args.qsar_python, 'timeout': args.qsar_timeout}
     run = None
@@ -149,7 +152,9 @@ def dispatch(args, root):
     return 0
 
 
-def menu(root, console, *, docking_callback=None):
+def menu(root, console, *, docking_callback=None, qsar_python=None, admet_python=None, qsar_timeout=0):
+    if qsar_python is not None:console.print(f'QSAR interpreter: {path(root,qsar_python)}',markup=False)
+    if admet_python is not None:console.print(f'ADMET interpreter: {path(root,admet_python)}',markup=False)
     console.print('QSARtuna — regression or active/inactive classification')
     console.print('1  Create training-settings template\n2  Prepare training CSV\n3  Train and compare a prepared run\n4  Choose a trained model\n5  Screen with a saved model\n6  Train → choose → screen wizard\n7  Review saved screening / prepare docking\n0  Back')
     choice = console.input('Action: ').strip()
@@ -164,6 +169,8 @@ def menu(root, console, *, docking_callback=None):
         console.print('Edit endpoint, units and preparation options. No training was started.')
         return
     common = {}
+    if qsar_python is not None:common['python']=path(root,qsar_python)
+    if qsar_timeout:common['timeout']=qsar_timeout
     run = None
     model = None
     if choice in ('2','6'):
@@ -263,7 +270,8 @@ def menu(root, console, *, docking_callback=None):
     from src.qsar.screening_menu import optional_admet,record_prefilter,review
     columns={'smiles_column':smiles,'name_column':None if names=='-' else names,'id_column':ids,
              'delimiter':{'comma':',','semicolon':';','tab':'\t'}.get(delim,delim)}
-    dataset,columns,prefilter=optional_admet(root,path(root,dataset),columns,console)
+    dataset,columns,prefilter=optional_admet(root,path(root,dataset),columns,console,
+        **({'python':path(root,admet_python)} if admet_python is not None else {}))
     if dataset is None:return
     if classification: console.print('Labels use the saved decision threshold; without an explicit filter all valid rows remain selected. Classification filter/top-N direction: max.')
     threshold = console.input('Optional selection threshold in model output units [Enter = no filter]: ').strip()

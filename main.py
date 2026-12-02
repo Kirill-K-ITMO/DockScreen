@@ -9,6 +9,8 @@ def main():
     parser=argparse.ArgumentParser(description=f'{APP_NAME} {__version__}: SMILES preparation and Vina screening')
     parser.add_argument('--version',action='version',version=f'{APP_NAME} {__version__}')
     parser.add_argument('--project',type=Path,default=Path(__file__).resolve().parent)
+    parser.add_argument('--torch-device', choices=['auto','gpu','cpu'],
+                        help='PyTorch only: auto selects visible CUDA if available; gpu requires CUDA; cpu forces CPU. Vina is unchanged.')
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument('--run',action='store_true',help='Run screening without interactive prompts')
     modes.add_argument('--check',action='store_true',help='Check selected screening inputs without running calculations')
@@ -52,7 +54,7 @@ def main():
     parser.add_argument('--pareto-criteria',type=Path,help='Editable criteria CSV path')
     parser.add_argument('--pareto-target',help='Explicit target/profile for file-based selection')
     parser.add_argument('--pareto-protocol',help='Exact protocol ID when a target contains multiple protocols')
-    parser.add_argument('--admet-python',type=Path,help='Python in a separate ADMET environment (default .venv-admet)')
+    parser.add_argument('--admet-python',type=Path,help='ADMET interpreter override; default main .venv (legacy environments may be selected explicitly)')
     parser.add_argument('--admet-batch-size',type=int,default=16)
     parser.add_argument('--admet-timeout',type=float,default=600,help='ADMET worker timeout in seconds')
     parser.add_argument('--admet-top',type=int,help='Predict only best N successful rows for --admet-target')
@@ -80,6 +82,9 @@ def main():
     parser.add_argument('--overwrite-zip',action='store_true',help='Explicitly replace an existing valid result ZIP')
     args=parser.parse_args()
     root=args.project.resolve()
+    if args.torch_device is not None:
+        import os
+        os.environ['DOCKSCREEN_TORCH_DEVICE'] = args.torch_device
     from src.core.preflight import check_dependencies,check_run,display
     dependencies=check_dependencies()
     if not dependencies.ready:
