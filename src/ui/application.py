@@ -84,7 +84,7 @@ class DockScreenApp:
                             (15,'Pareto selection from CSV'), (16,'SMAA / Pareto + SMAA / HTML'),
                             (17,'CSV report → ADMET / Pareto / SMAA')]),
                 ('Settings',[(9,'Readiness check'),(10,'CPU budget'),(11,'Cache statistics'),
-                             (12,'Clear cache'),(13,'Project status')])]
+                             (12,'Clear cache'),(13,'Project status'),(19,'PyTorch device: auto / gpu / cpu')])]
         for title,items in groups:
             console.print(title,style='bold')
             for number,label in items:
@@ -96,6 +96,17 @@ class DockScreenApp:
         from src.ui.docking_menu import docking_menu
         menu(self.project_root, console,docking_callback=lambda library,provenance:
              docking_menu(self,console,library_path=library,source_metadata=provenance))
+
+    def configure_torch_device(self):
+        from src.core.torch_device import requested_device, save_device
+        current = requested_device(self.project_root)
+        console.print(f'PyTorch mode: {current}. Applies to ADMET and neural QSAR; Vina is unchanged.')
+        console.print('auto: visible NVIDIA CUDA GPU when supported, otherwise CPU. '
+                      'gpu: require CUDA, without CPU fallback. A CPU PyTorch build cannot use a GPU.')
+        choice = console.input('Save PyTorch mode [auto/gpu/cpu] (Enter = keep): ').strip().lower()
+        if choice:
+            save_device(self.project_root, choice)
+            console.print(f'PyTorch mode saved: {choice}. Effective device is recorded when a module starts.')
 
     def admet_report(self):
         """Enrich a saved screening run without repeating docking."""
@@ -123,7 +134,7 @@ class DockScreenApp:
                 console.print('Available targets: ' + ', '.join(summary.get('receptors', [])), markup=False)
                 target = console.input('Exact receptor/profile ID: ').strip()
                 top = int(console.input('Number of best rows: ').strip())
-            supplied = console.input('ADMET Python path (Enter = .venv-admet): ').strip().strip('"')
+            supplied = console.input('ADMET Python path (Enter = .venv): ').strip().strip('"')
             python = Path(supplied) if supplied else None
             if python is not None and not python.is_absolute(): python = self.project_root / python
             result = enrich_run(self.project_root, run, python_executable=python,
@@ -504,7 +515,7 @@ class DockScreenApp:
                  '7':self.view_db_experiments,'8':self.generate_db_report,
                  '9':self.check_readiness,'10':self.configure_cpu,'11':self.cache_statistics,
                  '12':self.clear_cache,'13':self.project_status,'14':self.admet_report,'15':self.pareto_csv,
-                 '16':self.smaa_preferences,'17':self.csv_analysis,'18':self.qsar}
+                 '16':self.smaa_preferences,'17':self.csv_analysis,'18':self.qsar,'19':self.configure_torch_device}
         while True:
             self.show_menu()
             choice=console.input('Your choice: ').strip()

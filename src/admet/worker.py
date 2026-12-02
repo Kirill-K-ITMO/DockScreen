@@ -11,6 +11,9 @@ import os
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from src.core.torch_device import resolve_device
+
 
 def sha(path):
     h = hashlib.sha256()
@@ -20,8 +23,9 @@ def sha(path):
     return h.hexdigest()
 
 
-def probe():
+def probe(torch_device='auto'):
     # Do not initialize/load the model for a cache-only request.
+    device = resolve_device(torch_device)
     from admet_ai.constants import DEFAULT_MODELS_DIR, DEFAULT_ADMET_PATH
     import importlib.util
     from rdkit import rdBase
@@ -57,7 +61,8 @@ def probe():
                                     for dist in importlib.metadata.distributions() if dist.metadata.get('Name'))),
         'inference_code_sha256': code_files,
         'model_files_sha256': files, 'endpoint_metadata_sha256': sha(DEFAULT_ADMET_PATH),
-        'worker_sha256': sha(__file__), 'device': 'cpu', 'num_workers': 0,
+        'worker_sha256': sha(__file__), 'device': device['device'], 'torch_device': device,
+        'device_policy_sha256': sha(Path(__file__).resolve().parents[1] / 'core/torch_device.py'), 'num_workers': 0,
         'include_physchem': True, 'drugbank_reference': None,
         'uncertainty': 'not estimated',
         'warning': 'ADMET-AI v2 results can differ from the v1 paper/web application. Ensemble means are model estimates, not molecule-specific accuracy.'},
@@ -72,19 +77,26 @@ def write_progress(path, stage, *, completed=None, total=None, failed=0):
     os.replace(temporary,path)
 
 
-def load_model():
+def load_model(device=None):
     import torch
     torch.set_num_threads(1)
+    device = device or {'device': 'cpu', 'accelerator': 'cpu'}
     from admet_ai import ADMETModel
+    # ADMET-AI/Chemprop loads checkpoint tensors with map_location='cpu'. Its
+    # constructor only inspects CUDA availability; no GPU tensors are allocated.
     model = ADMETModel(drugbank_path=None, num_workers=0)
-    model.device = 'cpu'
+    model.device = 'cuda' if device['accelerator'] == 'gpu' else 'cpu'
+    # Trainer.predict transfers one checkpoint and its batches at a time.
+    # Keep CPU staging so selecting CUDA does not place every ensemble member
+    # on the GPU simultaneously; Lightning returns predictions on CPU.
     return model
 
 
 def predict(request, provenance, progress_path=None, *, model=None):
     if model is None:
         write_progress(progress_path,'loading_models')
-        model = load_model()
+        device = provenance.get('metadata', {}).get('torch_device')
+        model = load_model(device) if device is not None else load_model()
     output = {}
     smiles = request['smiles']
     size = request['batch_size']
@@ -109,6 +121,9 @@ def predict(request, provenance, progress_path=None, *, model=None):
                     values[str(key)] = number if math.isfinite(number) else None
                 output[item] = {'status': 'success' if any(v is not None for v in values.values()) else 'prediction_failed',
                                 'values': values}
+        except RuntimeError as error:
+            actual = provenance.get('metadata', {}).get('torch_device', {}).get('device', 'unknown')
+            raise RuntimeError(f'ADMET computation failed on {actual}: {error}. CPU fallback is disabled.') from error
         except Exception as error:
             for item in batch:
                 output[item] = {'status': 'prediction_failed', 'error': str(error), 'values': {}}
@@ -124,7 +139,9 @@ def predict_file(request, provenance, progress_path=None):
     size=request['batch_size']
     if type(size) is not int or not 1<=size<=4096:raise ValueError('Invalid ADMET batch size')
     write_progress(progress_path,'loading_models')
-    model=load_model();completed=failures=0;batch=[]
+    device=provenance.get('metadata', {}).get('torch_device')
+    model=load_model(device) if device is not None else load_model()
+    completed=failures=0;batch=[]
     with Path(request['input_file']).open(encoding='utf-8') as source,Path(request['output_file']).open('x',encoding='utf-8') as destination:
         def flush():
             nonlocal completed,failures
@@ -151,7 +168,7 @@ def main():
     progress_path=request_path.parent/'progress.json'
     write_progress(progress_path,'checking_environment')
     try:
-        provenance = probe()
+        provenance = probe(request.get('torch_device', 'auto'))
         if provenance['metadata']['version'] != '2.0.1':
             raise RuntimeError('This integration requires admet-ai==2.0.1; other versions need verification')
         if request.get('action') in ('predict','predict_file'):
@@ -162,11 +179,10 @@ def main():
         else:
             result = provenance
     except Exception as error:
-        result = {'error': f'{type(error).__name__}: {error}'}
+        result = {'error': f'{type(error).__name__}: {error}',
+                  'torch_device': {'requested': request.get('torch_device', 'auto'), 'device': None}}
     response_path.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding='utf-8')
 
 
 if __name__ == '__main__':
-    # Hide CUDA devices before importing torch, even on a GPU-capable machine.
-    os.environ['CUDA_VISIBLE_DEVICES'] = ''
     main()

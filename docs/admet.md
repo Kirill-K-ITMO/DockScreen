@@ -33,10 +33,9 @@ standard. Existing `settings/PARETO_CRITERIA.csv` is never overwritten. To apply
 criteria use menu15; automatic selection uses the named preset, not an edited
 global CSV. Failure of ADMET/Pareto preserves docking and allows docking reports.
 
-Use a separate Python 3.12 x64 environment on Windows:
+Use the main Python 3.12 x64 environment for docking and ADMET (QSAR remains separate). See [dependency/device policy](environment_device.md). Select execution with `--torch-device auto|gpu|cpu` or menu19.
 
 ```powershell
-.\.venv\Scripts\python.exe -m venv .venv-admet
 python scripts/install.py --admet
 .\.venv\Scripts\python.exe main.py --admet-run output/runs/SCREENING_RUN
 ```

@@ -8,6 +8,7 @@ import sqlite3
 
 from src.core.calculation_cache import atomic_json, fingerprint, molecule_identity
 from src.qsar.csv_stream import CSVInput, CSVOutput, file_sha, snapshot
+from src.core.torch_device import requested_device
 
 ENDPOINTS={'Bioavailability_Ma':'min','DILI':'max','ClinTox':'max'}
 WARNING='ADMET classifier scores are model estimates, not percent bioavailability or calibrated clinical risk. These editable thresholds are research preferences.'
@@ -35,22 +36,23 @@ def rejection_reasons(prediction,filters):
 
 
 def filter_library(root,dataset,filters,*,smiles_column='smiles',name_column='name',id_column=None,
-                   delimiter=',',python=None,batch_size=64,timeout=0,progress=None):
+                   delimiter=',',python=None,batch_size=64,timeout=0,progress=None,torch_device=None):
     from src.core.cpu_budget import project_budget
     with project_budget(Path(root)).reserve(1):
         return _filter_library(root,dataset,filters,smiles_column=smiles_column,name_column=name_column,id_column=id_column,
-            delimiter=delimiter,python=python,batch_size=batch_size,timeout=timeout,progress=progress)
+            delimiter=delimiter,python=python,batch_size=batch_size,timeout=timeout,progress=progress,torch_device=torch_device)
 
 
 def _filter_library(root,dataset,filters,*,smiles_column='smiles',name_column='name',id_column=None,
-                    delimiter=',',python=None,batch_size=64,timeout=0,progress=None):
+                    delimiter=',',python=None,batch_size=64,timeout=0,progress=None,torch_device=None):
     from src.qsar import workflow as q
     from src.admet.pipeline import _invoke, _valid_prediction, POLICY
     from src.preparation.validation import validated_molecule
     filters=validate_filters(filters);root=Path(root)
+    mode=requested_device(root,torch_device)
     if type(batch_size) is not int or not 1<=batch_size<=4096:raise ValueError('Invalid ADMET batch size')
     if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<0:raise ValueError('Invalid ADMET timeout')
-    python=Path(python) if python else root/'.venv-admet'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+    python=Path(python) if python else root/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
     if not python.is_file():raise RuntimeError('ADMET environment unavailable. Run INSTALL.cmd --admet; the original library is unchanged.')
     stage,destination=q.new_run(root,'qsar-prefilter');directory=stage/'qsar';db=None
     def update(phase,completed=None,total=None):
@@ -58,7 +60,8 @@ def _filter_library(root,dataset,filters,*,smiles_column='smiles',name_column='n
     try:
         update('copying_input');input_sha=snapshot(dataset,directory/'input.csv')
         atomic_json(directory/'filter_settings.json',{'schema':1,'filters':filters,'directions':ENDPOINTS,
-                    'missing_prediction':'exclude with reason','inclusive':True,'batch_size':batch_size,'timeout':timeout,'warning':WARNING})
+                    'missing_prediction':'exclude with reason','inclusive':True,'batch_size':batch_size,'timeout':timeout,
+                    'torch_device':{'requested':mode,'device':None},'warning':WARNING})
         db=sqlite3.connect(directory/'rows.sqlite')
         db.execute('PRAGMA cache_size=-8192');db.execute('PRAGMA temp_store=FILE')
         db.execute('CREATE TABLE rows (id INTEGER PRIMARY KEY,source_id TEXT,name TEXT,smiles TEXT,canonical TEXT,error TEXT)')
@@ -77,7 +80,7 @@ def _filter_library(root,dataset,filters,*,smiles_column='smiles',name_column='n
                 db.execute('INSERT INTO rows VALUES (?,?,?,?,?,?)',(count,raw[id_column] if id_column else '',raw[name_column] if name_column else f'row_{count}',raw[smiles_column],canonical,error))
                 if count%512==0:db.commit();update('validating',count)
         db.commit();update('checking_admet_environment')
-        provenance=_invoke(python,{'action':'probe'},timeout,directory)
+        provenance=_invoke(python,{'action':'probe','torch_device':mode},timeout,directory)
         if not set(filters)<=set(provenance.get('endpoints',{})):raise ValueError('ADMET model does not provide the selected endpoint IDs')
         atomic_json(directory/'admet_provenance.json',provenance)
         cache=root/'.calculation_cache/admet-v1';cache.mkdir(parents=True,exist_ok=True)
@@ -90,7 +93,7 @@ def _filter_library(root,dataset,filters,*,smiles_column='smiles',name_column='n
                 if cached.is_file():
                     try:
                         item=q.load(cached)
-                        if item.get('key')==key and _valid_prediction(item.get('prediction')) and item.get('prediction_sha256')==fingerprint(item['prediction']):prediction=item['prediction']
+                        if isinstance(item,dict) and item.get('key')==key and _valid_prediction(item.get('prediction')) and item.get('prediction_sha256')==fingerprint(item['prediction']):prediction=item['prediction']
                     except (OSError,ValueError,TypeError):pass
                 if prediction is None:
                     requests.write(json.dumps({'smiles':canonical},ensure_ascii=False)+'\n');missing+=1
@@ -102,7 +105,7 @@ def _filter_library(root,dataset,filters,*,smiles_column='smiles',name_column='n
             def notify(event):
                 update('admet_'+event['stage'],event.get('completed'),event.get('total'))
             output=directory/'admet_predictions.jsonl'
-            response=_invoke(python,{'action':'predict_file','provenance':provenance,'input_file':str(directory/'admet_candidates.jsonl'),
+            response=_invoke(python,{'action':'predict_file','torch_device':mode,'provenance':provenance,'input_file':str(directory/'admet_candidates.jsonl'),
                 'output_file':str(output),'batch_size':batch_size,'row_count':missing,'_progress_callback':notify},timeout,directory)
             if any(response.get(k)!=provenance[k] for k in ('metadata','endpoints')):raise ValueError('ADMET provenance changed')
             received=0
@@ -135,13 +138,15 @@ def _filter_library(root,dataset,filters,*,smiles_column='smiles',name_column='n
                 if row_id%512==0:update('saving_admet_filter',row_id,count)
         summary={'kind':'qsar_prefilter','status':'complete','source_rows':count,'selected_rows':accepted,'failed_rows':failed,
                  'filtered_rows':count-accepted-failed,'unique_structures':hits+missing,'cache_hits':hits,'input_sha256':input_sha,
-                 'filters':filters,'warning':WARNING,'preparation_environment':q.preparation_environment()}
+                 'filters':filters,'warning':WARNING,'preparation_environment':q.preparation_environment(),
+                 'torch_device':provenance['metadata'].get('torch_device',{'requested':mode,'device':None})}
         summary.update(method='dockscreen-admet-library-filter-v1',implementation_sha256=file_sha(__file__))
         atomic_json(stage/'summary.json',summary);atomic_json(directory/'status.json',{'status':'complete'})
         db.close();db=None;stage.rename(destination);update('complete',count,count)
         return {'directory':str(destination),'library':str(destination/'qsar/filtered_library.csv'),**summary}
     except BaseException as error:
-        atomic_json(directory/'status.json',{'status':'cancelled' if isinstance(error,KeyboardInterrupt) else 'failed','error':str(error)})
+        atomic_json(directory/'status.json',{'status':'cancelled' if isinstance(error,KeyboardInterrupt) else 'failed',
+                    'error':str(error),'torch_device':{'requested':mode,'device':None}})
         raise
     finally:
         if db is not None:db.close()

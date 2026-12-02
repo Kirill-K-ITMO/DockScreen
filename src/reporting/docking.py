@@ -152,16 +152,23 @@ class ReportGenerator:
         all_proteins = set()
         for ligand_data in enriched_results.values():
             all_proteins.update(ligand_data.keys())
+        if admet is not None:
+            all_proteins.update(admet.get('targets', []))
         
         proteins_sorted = sorted(all_proteins)
         
-        for ligand_name, proteins_data in enriched_results.items():
-            smiles = next((row['smiles'] for row in proteins_data.values() if row.get('smiles')), smiles_dict.get(ligand_name, 'N/A'))
+        labels = list(enriched_results)
+        if admet is not None:
+            labels = list(admet['by_label'])
+        for ligand_name in labels:
+            proteins_data = enriched_results.get(ligand_name, {})
+            identity = admet['by_label'][ligand_name] if admet is not None else {}
+            smiles = identity.get('smiles', next((row['smiles'] for row in proteins_data.values() if row.get('smiles')), smiles_dict.get(ligand_name, 'N/A')))
             
             descriptors = self.calculate_molecular_descriptors(smiles)
             
             row = {
-                'name': next((data['input_name'] for data in proteins_data.values() if data.get('input_name')), ligand_name),
+                'name': identity.get('name', next((data['input_name'] for data in proteins_data.values() if data.get('input_name')), ligand_name)),
                 'smiles': smiles,
                 'structure_img': None,
                 'formula': descriptors['formula'],

@@ -11,9 +11,9 @@ import uuid
 from filelock import FileLock
 from src.core.calculation_cache import atomic_json, atomic_write
 from src.core.cpu_budget import project_budget
-from src.reporting.csv_safety import write_csv
+from src.reporting.csv_safety import write_csv, notes_path
 from src.qsar.data import DEFAULT, MODELS, MODEL_POOLS, prepare, partitions, library
-from src.qsar.runtime import invoke
+from src.qsar.runtime import invoke, recover_interrupted_workers
 from src.version import __version__
 
 LOGGER = logging.getLogger(__name__)
@@ -84,11 +84,17 @@ def audit_csv(path, rows):
 def prepare_training(root, dataset, settings_file):
     settings_file, dataset = Path(settings_file), Path(dataset)
     original_settings = settings_file.read_bytes()
+    sidecar = notes_path(dataset)
+    original_sidecar = sidecar.read_bytes() if sidecar.is_file() else None
     content, rows, samples, settings = prepare(dataset, json.loads(original_settings.decode('utf-8-sig')))
+    if original_sidecar != (sidecar.read_bytes() if sidecar.is_file() else None):
+        raise ValueError('CSV safety metadata changed during preparation; try again')
     stage, destination = new_run(root, 'qsar-training')
     q = stage/'qsar'
     try:
         atomic_write(q/'input.csv', content)
+        if original_sidecar is not None:
+            atomic_write(notes_path(q/'input.csv'), original_sidecar)
         atomic_write(q/'settings.input.json', original_settings)
         atomic_json(q/'settings.json', settings)
         atomic_json(q/'rows.json', rows)
@@ -100,6 +106,7 @@ def prepare_training(root, dataset, settings_file):
             error, split = str(problem), None
         if split: atomic_json(q/'splits.json', split)
         snapshots = ['input.csv','settings.input.json','settings.json','rows.json','samples.json']
+        if original_sidecar is not None: snapshots.append('input.csv.notes.json')
         if split: snapshots.append('splits.json')
         atomic_json(q/'preparation_manifest.json', {name: sha(q/name) for name in snapshots})
         summary = {'kind': 'qsar_training', 'status': 'prepared', 'source_rows': len(rows),
@@ -133,10 +140,13 @@ def train_models(root, run, *, python=None, timeout=0, progress=None, resume=Fal
     with FileLock(str(q/'.operation.lock'), timeout=0):
         summary, settings = load(run/'summary.json'), load(q/'settings.json')
         if not summary['ready_to_train']: raise ValueError(summary['preparation_error'])
-        if load(q/'state.json')['status'] in ('training','trained','selected'):
+        if load(q/'state.json')['status'] in ('trained','selected'):
             raise ValueError('Training already started/completed; prepare a new run to change it')
+        # A stale status is not a process lock. Check surviving workers while the
+        # operation lock excludes another coordinator, then retain old attempts.
+        recover_interrupted_workers(q)
         for name, expected_sha in load(q/'preparation_manifest.json').items():
-            if name not in ('input.csv','settings.input.json','settings.json','rows.json','samples.json','splits.json') or sha(q/name) != expected_sha:
+            if name not in ('input.csv','input.csv.notes.json','settings.input.json','settings.json','rows.json','samples.json','splits.json') or sha(q/name) != expected_sha:
                 raise ValueError('Prepared snapshot changed; create a new preparation run')
         expected = summary['input_sha256']
         if sha(q/'input.csv') != expected: raise ValueError('Prepared input snapshot changed')
@@ -147,6 +157,8 @@ def train_models(root, run, *, python=None, timeout=0, progress=None, resume=Fal
         if {s['group_id'] for s in samples} & {s['group_id'] for s in all_samples if s['sample_id'] in splits['test_ids']}:
             raise ValueError('Structure-group leakage into held-out test')
         inputs = {n: sha(q/n) for n in ('input.csv','settings.input.json','settings.json','samples.json','splits.json')}
+        if 'input.csv.notes.json' in load(q/'preparation_manifest.json'):
+            inputs['input.csv.notes.json'] = sha(notes_path(q/'input.csv'))
         resume_request={}
         if resume:
             from src.qsar.recovery import find_checkpoint
@@ -224,11 +236,18 @@ def select_model(root, run, model_id=None, *, python=None, timeout=0, progress=N
         candidates = {m['model_id']: m for m in comparison['models'] if m['status']=='success'}
         if model_id not in candidates: raise ValueError('Choose a successfully trained model ID from comparison.csv')
         receipt = q/'selection.json'
+        if not receipt.exists() and (state['status']=='selected'
+                or any((q/name).exists() for name in ('test_predictions.csv','test_predictions.csv.notes.json'))
+                or any(load(path).get('action')=='predict' for path in (q/'runtime').glob('*/request.json'))):
+            raise ValueError('Model selection is locked: selection.json is missing but held-out test selection/evaluation evidence remains. Restore the original receipt; another test evaluation is not allowed.')
         if receipt.exists():
             previous = load(receipt)
             if previous['model_id'] != model_id:
                 raise ValueError('Model selection is locked after test evaluation; do not select another model using test results')
             if previous['status']=='complete': return previous
+            if (any((q/name).exists() for name in ('test_predictions.csv','test_predictions.csv.notes.json'))
+                    or any(load(path).get('action')=='predict' for path in (q/'runtime').glob('*/request.json'))):
+                raise ValueError('Model selection is locked: test evaluation evidence exists but the selection receipt is incomplete. Restore the original completed receipt; another test evaluation is not allowed.')
         for name, expected in state['input_hashes'].items():
             if sha(q/name) != expected: raise ValueError('Training snapshot changed after fitting')
         bundle, metadata, bundle_sha = check_bundle(q/state['model_directory']/model_id/'model')
@@ -242,6 +261,8 @@ def select_model(root, run, model_id=None, *, python=None, timeout=0, progress=N
         # Commit choice BEFORE revealing held-out test predictions.
         atomic_json(receipt, selection)
         state['status'] = 'selected'
+        state['selected_model_id'] = model_id
+        state['selected_manifest_sha256'] = bundle_sha
         atomic_json(q/'state.json', state)
         ids = set(load(q/'splits.json')['test_ids'])
         test = [s for s in load(q/'samples.json') if s['sample_id'] in ids]

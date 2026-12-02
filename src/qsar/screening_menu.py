@@ -34,7 +34,7 @@ def number(console,message,default=None,*,score=True):
         except ValueError:console.print('Enter a finite score in 0..1.' if score else 'Enter a finite value in the model output units.')
 
 
-def optional_admet(root,dataset,columns,console):
+def optional_admet(root,dataset,columns,console,*,python=None):
     """Return an independent filtered library or the unchanged original input."""
     from src.qsar.admet_filter import filter_library,WARNING
     from src.qsar.interface import monitored
@@ -50,7 +50,8 @@ def optional_admet(root,dataset,columns,console):
     console.print(WARNING)
     for key,value in filters.items():console.print(f'{key} {">=" if key=="Bioavailability_Ma" else "<="} {value:g}')
     if not confirm(console,'Run local ADMET prediction with these filters?'):return Path(dataset),columns,None
-    result=monitored(filter_library,root,dataset,filters,console=console,batch_size=defaults['admet_batch_size'],**columns)
+    result=monitored(filter_library,root,dataset,filters,console=console,batch_size=defaults['admet_batch_size'],
+        **({'python':python} if python is not None else {}),**columns)
     console.print(f'ADMET: passed {result["selected_rows"]}; filtered {result["filtered_rows"]}; failed/invalid {result["failed_rows"]}. Results: {result["directory"]}',markup=False)
     if not result['selected_rows']:
         console.print('No molecules remain. Review the ADMET audit and adjust the limits before another screening.');return None,columns,result

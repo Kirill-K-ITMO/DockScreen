@@ -32,6 +32,12 @@ def inspect_checkpoint(source,input_hashes,settings,samples,splits,provenance=No
         if provenance:
             for package in (*CORE,'torch','chemprop','catboost','xgboost'):
                 if trained['versions'].get(package)!=provenance['versions'].get(package):raise ValueError(f'Checkpoint library version changed: {package}')
+            expected_device=provenance.get('torch_device')
+            if expected_device is not None and not family.startswith('ChemProp'):
+                expected_device={**expected_device,'device':'cpu','accelerator':'cpu',
+                                 'gpu_name':None,'applies_to':'not_applicable_classical_model'}
+            if trained.get('torch_device') != expected_device:
+                raise ValueError(f'Checkpoint PyTorch device/provenance changed: {family}; start a new preparation run')
         oof=record.get('oof_predictions',[])
         if len(oof)!=len(by_id) or {r['sample_id'] for r in oof}!=set(by_id):raise ValueError(f'Incomplete checkpoint validation: {family}')
         for row in oof:

@@ -15,8 +15,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 
 BACKEND_VERSION = '4.0.1'
 BACKEND_COMMIT = '664f73e3a9f68aaf788ee6a92a4889778ddeaf84'
-METHOD = 'dockscreen-qsartuna-nested-featuresearch-v3'
-COMPATIBLE_METHODS = (METHOD,'dockscreen-qsartuna-nested-fixedfold-v2','dockscreen-qsartuna-nested-fixedfold-v1')
+METHOD = 'dockscreen-qsartuna-nested-featuresearch-device-v4'
+COMPATIBLE_METHODS = (METHOD,'dockscreen-qsartuna-nested-featuresearch-v3',
+                      'dockscreen-qsartuna-nested-fixedfold-v2','dockscreen-qsartuna-nested-fixedfold-v1')
 CORE = ('qsartuna', 'rdkit', 'numpy', 'scikit-learn', 'dill', 'apischema', 'pandas', 'optuna')
 
 
@@ -52,7 +53,39 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def probe(profile=None):
+def execution_device(mode='auto', *, neural=True):
+    from src.core.torch_device import resolve_device,validate_mode
+    validate_mode(mode)
+    # Ordinary estimators do not execute PyTorch kernels. Their actual CPU
+    # execution must not be presented as a GPU-accelerated calculation.
+    value=resolve_device(mode if neural else 'cpu')
+    value.update(requested=mode,applies_to='pytorch_neural_models' if neural else 'not_applicable_classical_model')
+    return value
+
+
+def annotate_device_error(error, device):
+    """Keep operation-local execution context without changing exception type.
+
+    Metadata construction is deliberately side-effect free. Preserve a more
+    specific nested context, and never replace the original computation error
+    if an unusual third-party exception refuses diagnostic attributes.
+    """
+    try:
+        if device is not None and getattr(error, '_dockscreen_torch_device', None) is None:
+            error._dockscreen_torch_device = dict(device)
+    except Exception:
+        pass
+
+
+def fatal_compute_error(error, device):
+    """Do not turn resource/device failures into row retries or CPU fallback."""
+    message=str(error).lower()
+    return (device.get('accelerator')=='gpu' or isinstance(error,MemoryError)
+            or type(error).__name__ in ('OutOfMemoryError','AcceleratorError')
+            or any(token in message for token in ('out of memory','cuda error','cudnn','cublas','device-side assert')))
+
+
+def probe(profile=None, *, device_mode='auto', neural=True):
     dist = md.distribution('qsartuna')
     direct = json.loads(dist.read_text('direct_url.json') or '{}')
     if dist.version != BACKEND_VERSION or direct.get('vcs_info', {}).get('commit_id') != BACKEND_COMMIT:
@@ -70,7 +103,8 @@ def probe(profile=None):
             'method': METHOD, 'versions': versions, 'python': sys.version,
             'worker_sha256': digest(__file__),
             'adapter_sources':{name:digest(Path(__file__).with_name(name)) for name in ('worker.py','training.py','fitting.py','catalogue.py')},
-            'platform': platform.platform(), 'environment_profile': profile}
+            'platform': platform.platform(), 'environment_profile': profile,
+            'torch_device':execution_device(device_mode,neural=neural)}
 
 
 def metrics(actual, predicted, task='regression', threshold=0.5):
@@ -155,10 +189,10 @@ def search_parameters(family, smallest_inner_train, settings=None):
     raise ValueError('Unsupported model family')
 
 
-def predict_values(model, X, task):
+def predict_values(model, X, task, device=None):
     if type(model).__module__.startswith('optunaz.algorithms.chem_prop'):
-        from src.qsar.fitting import trusted_checkpoint_loading
-        with trusted_checkpoint_loading():
+        from src.qsar.fitting import chemprop_prediction_context
+        with chemprop_prediction_context(device or execution_device('auto')):
             return model.predict_proba(X)[:,1] if task=='classification' else model.predict(X)
     if task=='classification':
         import numpy as np
@@ -176,9 +210,7 @@ def train(request, progress):
 
 
 def load_model(request):
-    import dill
     import numpy as np
-    provenance = probe(request.get('environment_profile'))
     bundle = Path(request['model_dir'])
     manifest = json.loads((bundle/'MANIFEST.json').read_text(encoding='utf-8'))
     if set(manifest.get('files', {})) != {'metadata.json', 'model.pkl'}:
@@ -188,14 +220,25 @@ def load_model(request):
     metadata = json.loads((bundle/'metadata.json').read_text(encoding='utf-8'))
     if metadata.get('kind') != 'dockscreen_qsar_model' or metadata.get('schema') != 1:
         raise ValueError('Only versioned DockScreen QSAR model bundles are supported')
+    neural=metadata.get('algorithm','').startswith('ChemProp')
+    provenance = probe(request.get('environment_profile'),device_mode=request.get('torch_device','auto'),neural=neural)
     trained = metadata['provenance']
     if trained['method'] not in COMPATIBLE_METHODS or trained['commit'] != BACKEND_COMMIT:
         raise ValueError('Model/backend method mismatch')
     for package in CORE:
         if trained['versions'].get(package) != provenance['versions'].get(package):
             raise ValueError(f'Model environment version differs: {package}')
+    if neural:
+        for package in ('chemprop', 'torch'):
+            previous = trained['versions'].get(package, '')
+            current = provenance['versions'].get(package, '')
+            if package == 'torch':
+                previous, current = previous.split('+')[0], current.split('+')[0]
+            if not previous or previous != current:
+                raise ValueError(f'Neural model environment version differs: {package}; use its original environment')
     # The caller has explicitly accepted trusted local serialized code.
     if request.get('trusted_model') is not True: raise ValueError('Explicit trust confirmation required before loading a model')
+    import dill
     with (bundle/'model.pkl').open('rb') as stream: model = dill.load(stream)
     if hasattr(model.predictor,'get_params'):
         params=model.predictor.get_params()
@@ -215,8 +258,8 @@ def predict(request,progress,*,loaded=None):
     model,metadata,provenance=loaded if loaded is not None else load_model(request)
     def values_for(batch):
         if metadata.get('algorithm','').startswith('ChemProp'):
-            from src.qsar.fitting import trusted_checkpoint_loading
-            with trusted_checkpoint_loading():return model.predict_from_smiles(batch,uncert=False,sim_to_train=False)
+            from src.qsar.fitting import chemprop_prediction_context
+            with chemprop_prediction_context(provenance['torch_device']):return model.predict_from_smiles(batch,uncert=False,sim_to_train=False)
         return model.predict_from_smiles(batch,uncert=False,sim_to_train=False)
     output = []
     smiles = request['smiles']
@@ -227,14 +270,18 @@ def predict(request,progress,*,loaded=None):
             if len(values) != len(batch): raise ValueError('Prediction count mismatch')
             output.extend({'status': 'success', 'value': float(v)} if np.isfinite(v)
                           else {'status': 'prediction_failed', 'error': 'QSARtuna feature/prediction failure'} for v in values)
-        except Exception as error:
+        except BaseException as error:
+            annotate_device_error(error,provenance.get('torch_device'))
+            if not isinstance(error,Exception) or fatal_compute_error(error,provenance.get('torch_device',{})):raise
             # Preserve individual statuses; a bad batch must not hide valid molecules.
             for item in batch:
                 try:
                     value = float(values_for([item])[0])
                     if not math.isfinite(value): raise ValueError('Nonfinite prediction')
                     output.append({'status': 'success', 'value': value})
-                except Exception as individual:
+                except BaseException as individual:
+                    annotate_device_error(individual,provenance.get('torch_device'))
+                    if not isinstance(individual,Exception) or fatal_compute_error(individual,provenance.get('torch_device',{})):raise
                     output.append({'status': 'prediction_failed', 'error': str(individual), 'batch_error': str(error)})
         progress('predicting', completed=len(output), total=len(smiles))
     return {'predictions': output, 'provenance': provenance, 'model_metadata': metadata}
@@ -274,13 +321,15 @@ def main():
     try:
         progress('loading')
         action = request['action']
-        result = probe(request.get('environment_profile')) if action == 'probe' else train(request, progress) if action == 'train' else predict(request, progress) if action == 'predict' else predict_file(request,progress) if action=='predict_file' else None
+        result = probe(request.get('environment_profile'),device_mode=request.get('torch_device','auto')) if action == 'probe' else train(request, progress) if action == 'train' else predict(request, progress) if action == 'predict' else predict_file(request,progress) if action=='predict_file' else None
         if result is None: raise ValueError('Unknown QSAR action')
         save(response_file, result)
         return 0
     except BaseException as error:
         traceback.print_exc()
-        save(response_file, {'error': str(error), 'type': type(error).__name__})
+        save(response_file, {'error': str(error), 'type': type(error).__name__,
+                             'requested_torch_device':request.get('torch_device','auto'),
+                             'torch_device':getattr(error, '_dockscreen_torch_device', None)})
         return 130 if isinstance(error, KeyboardInterrupt) else 1
 
 

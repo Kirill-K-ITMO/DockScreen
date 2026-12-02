@@ -10,7 +10,8 @@ import venv
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.install import assert_local_environment, command, installed_pins_match
+from scripts.install import (assert_local_environment, assert_install_destinations, command,
+                            installed_pins_match, installed_source_matches, lock_pins, build_pins, TORCH_BUILDS)
 
 
 def prepare_plan(root):
@@ -37,9 +38,9 @@ def prepare_plan(root):
             'source':f"qsartuna @ git+{profile['source']}@{profile['commit']}"}
 
 
-def install_prepared(plan, *, dry_run=False, update_existing=False):
+def install_prepared(plan, *, dry_run=False, update_existing=False, torch_build='cpu'):
     folder,python,profile = plan['folder'],plan['python'],plan['profile']
-    pins,lock,source = plan['pins'],plan['lock'],plan['source']
+    pins,lock,source = build_pins(plan['pins'],torch_build),plan['lock'],plan['source']
     # Re-check immediately before touching this destination as well as in the shared plan.
     assert_local_environment(folder)
     print(f'QSARtuna {profile["version"]} ({profile["commit"]}); environment: {folder}',flush=True)
@@ -47,7 +48,7 @@ def install_prepared(plan, *, dry_run=False, update_existing=False):
         print(source)
         print('\n'.join(pins))
         if lock: print(f'Locked dependency constraints: {lock}')
-        print('CPU PyTorch, upstream dependencies, pip check, and a full version snapshot. No changes made.')
+        print(f'PyTorch build {torch_build}; runtime device is independent. Upstream dependencies, pip check, and a full version snapshot. No changes made.')
         return 0
     marker = folder/'dockscreen-qsar.json'
     if folder.exists() and not update_existing:
@@ -55,20 +56,27 @@ def install_prepared(plan, *, dry_run=False, update_existing=False):
         if previous.get('profile_sha256') == plan['profile_sha256'] and previous.get('constraints_sha256') == plan['constraints_sha256']:
             if not python.is_file() or not installed_pins_match(python,pins):
                 raise ValueError('QSAR pins differ from the installed environment; inspect it before updating')
+            if not installed_source_matches(python, 'qsartuna', profile['version'], profile['commit'], profile.get('source')):
+                raise ValueError('QSAR backend/source differs from the pinned version and commit; inspect it before updating')
+            if lock and not installed_pins_match(python, build_pins(lock_pins(lock), torch_build)):
+                raise ValueError('QSAR locked dependencies differ from the installed environment; inspect it before updating')
             command([python,'-m','pip','check'])
             print('Existing QSAR environment matches; retained.')
             return 0
         raise ValueError('Existing local QSAR environment differs/incomplete; inspect it or explicitly use --update-existing')
     if not shutil.which('git'): raise ValueError('Git is required to install the pinned QSARtuna source. Install Git and retry.')
     if not folder.exists(): venv.EnvBuilder(with_pip=True).create(folder)
+    assert_install_destinations(folder, python)
     command([python,'-m','pip','install','--upgrade','pip'])
-    torch = next(pin for pin in pins if pin.startswith('torch=='))
-    command([python,'-m','pip','install','--index-url',profile['cpu_torch_index'],torch])
-    command([python,'-m','pip','install',*(['--constraint',lock] if lock else []),source,*pins])
+    command([python,'-m','pip','install','--extra-index-url',f'https://download.pytorch.org/whl/{torch_build}',*(['--constraint',lock] if lock else []),source,*pins])
     command([python,'-m','pip','check'])
+    if (not installed_pins_match(python,pins)
+            or not installed_source_matches(python,'qsartuna',profile['version'],profile['commit'],profile.get('source'))
+            or (lock and not installed_pins_match(python,build_pins(lock_pins(lock),torch_build)))):
+        raise ValueError('Installed QSAR environment does not match the pinned backend/source and dependency lock')
     frozen = subprocess.check_output([str(python),'-m','pip','freeze','--all'],text=True,encoding='utf-8')
     marker.write_text(json.dumps({'profile_sha256':plan['profile_sha256'],'constraints_sha256':plan['constraints_sha256'],
-                                 'profile':profile,'freeze':frozen},indent=2)+'\n',encoding='utf-8')
+                                 'profile':profile,'torch_build':torch_build,'freeze':frozen},indent=2)+'\n',encoding='utf-8')
     print('QSAR environment ready. Docking and ADMET environments retained.')
     return 0
 
@@ -77,10 +85,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--update-existing', action='store_true')
+    parser.add_argument('--torch-build', choices=TORCH_BUILDS, default='cpu')
     args = parser.parse_args(argv)
     try:
         if sys.version_info[:2] != (3,12): raise ValueError('Use Python 3.12 for this environment profile')
-        return install_prepared(prepare_plan(ROOT),dry_run=args.dry_run,update_existing=args.update_existing)
+        return install_prepared(prepare_plan(ROOT),dry_run=args.dry_run,update_existing=args.update_existing,torch_build=args.torch_build)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f'QSAR installation stopped: {error}', file=sys.stderr)
         return 1

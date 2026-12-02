@@ -1,12 +1,12 @@
 # Third-party components and notices
 
-Dependency inventory inherited from the inspected package versions of 2026-10-30. Retained historical inventory; current release: DockScreen 0.3.0 source distribution. The project's [MIT License](LICENSE) covers its original code; it does not replace third-party licenses or data terms.
+Dependency inventory inherited from the inspected package versions of 2026-10-30. Retained historical inventory; current source version: DockScreen 0.5.2. The project's [MIT License](LICENSE) covers its original code; it does not replace third-party licenses or data terms.
 
 This archive contains application source, documentation, example/provenance tables and license-text snapshots. It does not bundle Python, Python package wheels, Vina, Open Babel, ChimeraX, or the RDKit SA-score implementation/model. Dependencies are installed separately. Scientific citations are in [docs/references.md](docs/references.md).
 
 ## Declared Python dependencies
 
-The docking/test versions below were checked against installed package metadata. Current dependency groups and version pins are declared in `pyproject.toml`; the optional ADMET group uses a separate environment (see below). Full copied notices are under `licenses/`; [docs/dependency_inventory.json](docs/dependency_inventory.json) records source paths and hashes. Preserve the complete licenses and notices supplied by the actual dependency distribution when redistributing it.
+The tables below retain the historical inspected versions and their notice snapshots; they are not the current dependency lock. Current roots are declared in `pyproject.toml` and resolved Windows/Python 3.12 constraints in `settings/docking-admet-lock-windows-py312.txt` and `settings/qsartuna-lock-windows-py312.txt`. Docking and optional ADMET share `.venv`; QSARtuna uses `.venv-qsar`. See [environment setup](docs/environment_device.md). Full copied notices are under `licenses/`; [docs/dependency_inventory.json](docs/dependency_inventory.json) records source paths and hashes. Preserve the complete licenses and notices supplied by the actual dependency distribution when redistributing it.
 
 | Component | Version | Role | License / notice |
 |---|---|---|---|
@@ -85,7 +85,7 @@ These records identify the exact declared or observed Python versions. Metadata 
 
 ## Optional ADMET environment
 
-The optional integration installs ADMET-AI 2.0.1 and its dependencies separately;
+The optional integration installs ADMET-AI 2.0.1 into the main docking environment;
 no model weights or environment are included in DockScreen source/Windows ZIPs.
 ADMET-AI package metadata identifies MIT; Chemprop and PyTorch retain their own
 licenses and bundled component notices. Preserve the exact installed wheel/model
@@ -98,7 +98,7 @@ These citations complement the license notices; they do not replace them.
 
 ## Optional QSARtuna environment
 
-The development integration installs QSARtuna 4.0.1 from commit
+The integration installs QSARtuna 4.0.1 from commit
 664f73e3a9f68aaf788ee6a92a4889778ddeaf84 into a separate environment. Its upstream
 package metadata declares Apache-2.0; [inspection details](licenses/qsartuna/README.md)
 record the inspected files and absence of a standalone upstream license file.

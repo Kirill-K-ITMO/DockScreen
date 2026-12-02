@@ -139,7 +139,10 @@ class ProjectUtils:
         else:
             screening = list(runs.glob('screening-*/summary.json'))
             docking = list(runs.glob('docking-*/results.json'))
-            candidates = screening + docking
+            imports = [path for path in runs.glob('csv-import-*/summary.json')
+                       if (path.parent / 'results.json').is_file()
+                       and read_json(path).get('status') == 'complete']
+            candidates = screening + docking + imports
             chosen = max(candidates, key=lambda p: (p.stat().st_mtime_ns, str(p))).parent if candidates else None
 
         results, preparation = {}, []
@@ -172,7 +175,7 @@ class ProjectUtils:
                              'pareto_criteria.csv', 'pareto_parameters.csv'):
                     path = chosen / name
                     if path.is_file(): add(path, 'run/' + path.name)
-                for folder in ('hits', 'reports', 'pareto', 'settings'):
+                for folder in ('hits', 'reports', 'pareto', 'settings', 'documents'):
                     for path in sorted((chosen / folder).rglob('*')):
                         if (path.is_file() and path.suffix.lower() in ('.csv', '.html', '.json', '.txt')
                                 and not any(part.startswith('.') or part.lower() in ('tmp','temp','cache','__pycache__')

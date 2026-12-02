@@ -69,8 +69,19 @@ def build_combined_data(root, run_dir, *, include_images=True):
     targets = list(dict.fromkeys([*summary.get('receptors', []),
                                  *(t for by_target in results.values() for t in by_target)]))
     protocols, by_pair = {}, {}
+    originals_by_label = {entry['label']: entry for entry in inputs}
     for label, by_target in results.items():
+        original = originals_by_label.get(label)
+        if original is None:
+            raise ValueError('Docking result identity is absent from preparation.json')
         for target, record in by_target.items():
+            # Legacy records may omit identity fields. Any recorded identity
+            # must agree with the outer key; names alone are never join keys.
+            for field, expected in (('selection_row_id', original['row_id']),
+                                    ('input_name', original['name']), ('smiles', original['smiles'])):
+                if field in record and (str(record[field]) != str(expected) if field == 'selection_row_id'
+                                        else record[field] != expected):
+                    raise ValueError(f'Docking result identity mismatch for {label}, {target}: {field}')
             spec = dict(record.get('spec', {}))
             # Ligand-dependent fields must not split a single protocol into one group per molecule.
             spec.pop('ligand_sha', None)
@@ -107,7 +118,7 @@ def build_combined_data(root, run_dir, *, include_images=True):
                      'values': {key: _number(value) for key, value in aid.get('values', {}).items()},
                      'docking': docking})
     source_files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                    for p in [run_dir / n for n in ('preparation.json', 'results.json', 'summary.json', 'admet.json')]
+                    for p in [run_dir / n for n in ('preparation.json', 'results.json', 'summary.json', 'admet.json', 'task_outcomes.json')]
                     if p.is_file()}
     payload = {'schema_version': 1, 'run_name': run_dir.name, 'rows': rows, 'protocols': list(protocols.values()),
             'endpoints': {'docking_score': {'units': 'kcal/mol', 'type': 'docking score',

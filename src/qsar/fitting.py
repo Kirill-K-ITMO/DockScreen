@@ -44,7 +44,7 @@ def trusted_checkpoint_loading():
 
 
 @contextmanager
-def chemprop_training_context(splits_file):
+def chemprop_training_context(splits_file, device=None):
     """Scoped CLI configuration, no patches to installed source or persistent global state."""
     from optunaz.algorithms import chem_prop as cp
     original=cp.TrainSubcommand.func
@@ -52,7 +52,8 @@ def chemprop_training_context(splits_file):
     def run(args):
         args.splits_file=Path(splits_file)
         args.splits_column=None
-        args.accelerator='cpu'
+        args.accelerator=(device or {'accelerator':'cpu'})['accelerator']
+        args.devices=1
         args.num_workers=0
         return original(args)
     def reopenable(*args,**kwargs):
@@ -62,7 +63,25 @@ def chemprop_training_context(splits_file):
         yield
 
 
-def fit_algorithm(algorithm,X,y,indices,samples,seed,threads,task,feature,location):
+@contextmanager
+def chemprop_prediction_context(device):
+    """Set the Lightning execution device on upstream's public prediction CLI.
+
+    Chemprop stages trusted checkpoint tensors on CPU, then its Trainer moves
+    models and batches to this explicit device. No upstream files are changed.
+    """
+    from optunaz.algorithms import chem_prop as cp
+    original=cp.PredictSubcommand.func
+    def run(args):
+        args.accelerator=device['accelerator']
+        args.devices=1
+        args.num_workers=0
+        return original(args)
+    with trusted_checkpoint_loading(),patch.object(cp.PredictSubcommand,'func',staticmethod(run)):
+        yield
+
+
+def fit_algorithm(algorithm,X,y,indices,samples,seed,threads,task,feature,location,device=None):
     from src.qsar.worker import estimator,save
     import numpy as np
     from sklearn.pipeline import make_pipeline
@@ -84,7 +103,7 @@ def fit_algorithm(algorithm,X,y,indices,samples,seed,threads,task,feature,locati
              'validation_ids':[samples[indices[i]]['sample_id'] for i in validation],
              'policy':'grouped internal early stopping; external validation/test never supplied'})
         model.set_params(seed=seed,num_workers=0)
-        with chemprop_training_context(split_file): model.fit(X[indices],np.asarray(y)[indices])
+        with chemprop_training_context(split_file,device): model.fit(X[indices],np.asarray(y)[indices])
         return model
     if feature=='RDKit2D' or family in ('Ridge','Lasso','SVR','SVC','LogisticRegression','KNeighborsClassifier','KNeighborsRegressor'):
         model=make_pipeline(StandardScaler(),model)

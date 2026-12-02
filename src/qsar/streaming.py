@@ -7,6 +7,7 @@ import sqlite3
 
 from src.core.calculation_cache import atomic_json
 from src.qsar.csv_stream import CSVInput,CSVOutput,snapshot
+from src.core.torch_device import requested_device
 
 
 def screen(root,dataset,model,*,trusted_model=False,smiles_column='smiles',name_column='name',id_column=None,
@@ -25,6 +26,8 @@ def screen(root,dataset,model,*,trusted_model=False,smiles_column='smiles',name_
     if classification and ((threshold is not None and (not 0<=threshold<=1 or threshold_direction!='max')) or (top_n is not None and rank_direction!='max')):
         raise ValueError('Classification uses scores 0..1: threshold/top-N direction must be max')
     if type(batch_size) is not int or not 16<=batch_size<=4096:raise ValueError('Screening batch_size must be in 16..4096')
+    mode=requested_device(root)
+    execution={'requested':mode,'device':None,'execution':'not_executed'}
     cutoff=(metadata.get('classification') or {}).get('decision_threshold',0.5)
     # Reject missing input before creating a run or asking the worker to load a model.
     if not Path(dataset).is_file():raise ValueError(f'Library CSV does not exist: {dataset}')
@@ -60,9 +63,12 @@ def screen(root,dataset,model,*,trusted_model=False,smiles_column='smiles',name_
         predictions=directory/'worker_predictions.jsonl'
         result={'provenance':None}
         if valid:
-            result=q.invoke(root,directory,{'action':'predict_file','model_dir':str(bundle),'trusted_model':True,
+            execution={**execution,'execution':'started'}
+            result=q.invoke(root,directory,{'action':'predict_file','model_dir':str(bundle),'trusted_model':True,'torch_device':mode,
                 'input_file':str(directory/'candidates.jsonl'),'output_file':str(predictions),'row_count':valid,'batch_size':batch_size},
                 python=python,timeout=timeout,progress=progress)
+            execution={**((result.get('provenance') or {}).get('torch_device') or {}),
+                       'requested':mode,'execution':'executed'}
             if q.check_bundle(bundle)[2]!=bundle_sha:raise ValueError('Model bundle changed during screening')
             count=0
             with predictions.open(encoding='utf-8') as stream:
@@ -90,7 +96,7 @@ def screen(root,dataset,model,*,trusted_model=False,smiles_column='smiles',name_
         notes={'endpoint':metadata['endpoint'],'units':metadata['output_units'],'model_manifest_sha256':bundle_sha,
                'task':metadata.get('task','regression'),'threshold':threshold,'threshold_direction':threshold_direction,'top_n':top_n,'rank_direction':rank_direction,
                'classification_decision_threshold':cutoff if classification else None,
-               'streaming':True,'batch_size':batch_size,
+               'streaming':True,'batch_size':batch_size,'torch_device':execution,
                'warning':'Classifier scores are not independently calibrated experimental probabilities.' if classification else 'Regression predictions are not activity probabilities.'}
         headers=['row_id','source_id','original_source_id','name','smiles','canonical_smiles']+(['classification_score','predicted_class'] if classification else ['predicted_activity'])+['activity_class','status','selected','reasons']
         texts=[h for h in headers if h not in ('row_id','classification_score','predicted_activity','selected')]
@@ -124,12 +130,13 @@ def screen(root,dataset,model,*,trusted_model=False,smiles_column='smiles',name_
         db.close();db=None
         summary={'kind':'qsar_screen','status':'complete','source_rows':total,'successful_rows':success,'selected_rows':selected,
                  'failed_rows':total-success,'input_sha256':input_sha,'preparation_environment':q.preparation_environment(),
-                 'prediction_provenance':result.get('provenance'),'score_distribution':score_distribution,**notes}
-        atomic_json(stage/'summary.json',summary);atomic_json(directory/'status.json',{'status':'complete'})
+                 'prediction_provenance':result.get('provenance'),'torch_device':execution,'score_distribution':score_distribution,**notes}
+        atomic_json(stage/'summary.json',summary);atomic_json(directory/'status.json',{'status':'complete','torch_device':execution})
         stage.rename(destination);update('complete',total,total)
         return {'directory':str(destination),**summary}
     except BaseException as error:
-        atomic_json(directory/'status.json',{'status':'cancelled' if isinstance(error,KeyboardInterrupt) else 'failed','error':str(error)})
+        if execution['execution']=='started':execution={**execution,'execution':'failed'}
+        atomic_json(directory/'status.json',{'status':'cancelled' if isinstance(error,KeyboardInterrupt) else 'failed','error':str(error),'torch_device':execution})
         raise
     finally:
         if db is not None:db.close()

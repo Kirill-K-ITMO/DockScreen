@@ -28,7 +28,9 @@ def export_hits(results, output_dir: Path, *, targets=None):
             str(item[0])))
         if not isinstance(target, str) or not target:
             raise ValueError('Target identifiers must be nonempty strings')
-        scorings = {data.get('spec', {}).get('options', {}).get('scoring', 'vina')
+        scorings = {data.get('scoring') or data.get('spec', {}).get('options', {}).get('scoring')
+                    or ('unknown' if data.get('spec', {}).get('kind') == 'imported_csv'
+                        or data.get('source') == 'imported_csv_score' else 'vina')
                     for _, data in entries}
         if len(scorings) > 1:
             raise ValueError(f'Mixed scoring functions for target {target}')

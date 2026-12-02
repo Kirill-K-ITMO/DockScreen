@@ -1,5 +1,5 @@
 # QSARtuna 4.0.1 Windows / Python 3.12 computational dependency snapshot.
-# CPU torch is installed from the index declared in qsartuna_environment.json.
+# Torch build is selected separately using --torch-build cpu|cu132.
 absl-py==2.5.1
 aimsim_core==2.2.3
 aiohappyeyeballs==2.7.1
@@ -117,7 +117,7 @@ tabulate==0.10.0
 tensorboard==2.21.0
 tensorboard-data-server==0.7.2
 threadpoolctl==3.8.0
-torch==2.15.0+cpu
+torch==2.15.0
 torchmetrics==1.9.0
 tqdm==4.70.1
 typing-inspection==0.4.5

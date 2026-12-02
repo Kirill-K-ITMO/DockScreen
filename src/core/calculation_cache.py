@@ -149,15 +149,16 @@ class CalculationCache:
         # Different keys compute in parallel. Re-check after acquiring this lock
         # so simultaneous requests for the same calculation do not duplicate work.
         with FileLock(str(self.locks / f"{key}.lock"), timeout=self.lock_timeout):
+            # Owning the key lock proves no earlier attempt still owns it, even
+            # when its last successful result remains available after a crash.
+            with closing(self._connect()) as db, db:
+                db.execute("UPDATE attempts SET status='interrupted', finished=CURRENT_TIMESTAMP "
+                           "WHERE key=? AND status='running'", (key,))
             if not force:
                 previous = self.get(kind, spec)
                 if previous is not None:
                     return previous
             with closing(self._connect()) as db, db:
-                # The OS released a dead worker's key lock. Its incomplete attempt
-                # is history, not a result and not a reason to suppress a retry.
-                db.execute("UPDATE attempts SET status='interrupted', finished=CURRENT_TIMESTAMP "
-                           "WHERE key=? AND status='running'", (key,))
                 attempt = db.execute("INSERT INTO attempts(key,kind,status) VALUES (?,?,'running')",
                                      (key, kind)).lastrowid
             try:

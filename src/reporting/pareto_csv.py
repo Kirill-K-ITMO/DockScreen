@@ -60,7 +60,7 @@ def _csv_bytes(rows):
 
 
 def write_criteria_template(data, path, *, catalogue=False):
-    """Create a new editable UTF-8 CSV; never overwrite an existing input."""
+    """Create editable criteria once, or atomically refresh a generated catalogue."""
     path = Path(path)
     if path.suffix.lower() != '.csv': raise ValueError('Settings file must have the .csv extension')
     defaults = {s['key']: s for s in default_criteria(data)}
@@ -77,8 +77,11 @@ def write_criteria_template(data, path, *, catalogue=False):
                      defaults[key]['max'] if not catalogue and defaults[key]['max'] is not None else '', '', '', note])
     content = _csv_bytes(rows)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('xb') as stream:
-        stream.write(content)
+    if catalogue:
+        atomic_write(path, content)
+    else:
+        with path.open('xb') as stream:
+            stream.write(content)
     return path
 
 
@@ -261,7 +264,7 @@ def create_templates(root, run_dir, criteria_path=None):
     if not path.is_absolute(): path = Path(root).resolve() / path
     if not path.exists(): write_criteria_template(data, path)
     catalogue = run_settings_dir(run_dir) / 'pareto_parameters.csv'
-    if not catalogue.exists(): write_criteria_template(data, catalogue, catalogue=True)
+    write_criteria_template(data, catalogue, catalogue=True)
     return path, catalogue
 
 
@@ -279,8 +282,7 @@ def pareto_csv_menu(root, console):
     run = prepare_run(root, runs[index - 1])
     path, catalogue = create_templates(root, run, editable_settings_path(root, 'PARETO_CRITERIA.csv'))
     visible_catalogue = settings_path(root, 'PARETO_PARAMETERS.csv')
-    if not visible_catalogue.exists():
-        write_criteria_template(build_combined_data(root, run), visible_catalogue, catalogue=True)
+    write_criteria_template(build_combined_data(root, run), visible_catalogue, catalogue=True)
     catalogue = visible_catalogue
     console.print(f'Settings: {path}', markup=False)
     console.print(f'Available parameter catalogue: {catalogue}', markup=False)

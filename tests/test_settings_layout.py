@@ -32,7 +32,7 @@ def test_unified_dependencies_keep_incompatible_rdkit_separate():
     import scripts.install as installer
     groups=installer.dependency_groups()
     assert 'rdkit==2026.3.6' in groups['docking']
-    assert 'rdkit==2026.9.2' in groups['admet']
+    assert 'rdkit==2026.3.6' in groups['admet']
     assert not any('admet-ai' in x for x in groups['docking'])
 
 

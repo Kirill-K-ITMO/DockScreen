@@ -72,7 +72,7 @@ def csv_analysis_menu(root, console):
     mode = console.input('1 — ADMET; 2 — ADMET + Pareto; 3 — ADMET + Pareto + SMAA; 4 — ADMET + SMAA [3]: ').strip() or '3'
     if mode not in ('1', '2', '3', '4'): raise ValueError('Choose 1, 2, 3 or 4')
     criteria = console.input('Criteria CSV (Enter — current defaults): ').strip().strip('"') if mode != '1' else ''
-    python = console.input('ADMET Python (Enter — .venv-admet): ').strip().strip('"')
+    python = console.input('ADMET Python (Enter — .venv): ').strip().strip('"')
     console.print('Original CSV retained. The complete docking protocol cannot be recovered from CSV; '
                   'the import is marked as an unknown protocol. '
                   'Existing ADMET columns do not replace local predictions.', markup=False)
