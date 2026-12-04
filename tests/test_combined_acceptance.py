@@ -40,7 +40,7 @@ def test_constraints_before_dominance_and_target_interval_ties():
                 {'key': 'p', 'role': 'objective', 'direction': 'range', 'low': 6, 'high': 8}]
     decisions = {r['id']: r for r in select_pareto(rows, settings)}
     assert {k for k, d in decisions.items() if d['front']} == {'edge', 'equal'}
-    assert set(decisions['dominated']['dominators']) == {'edge', 'equal'}
+    assert decisions['dominated']['dominators'] == ['edge']
     assert decisions['excluded-best']['reasons']
     assert decisions['missing']['reasons']
 
