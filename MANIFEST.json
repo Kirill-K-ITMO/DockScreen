@@ -448,16 +448,16 @@
       "size": 6537
     },
     "src/preparation/ligands.py": {
-      "sha256": "7d62f49f54d091d6516e7f33395f8254b1b17df56b35448c5441d706430a8fb7",
-      "size": 20027
+      "sha256": "3ee5b17a42c02f1239b31d69d332e8a1f259528744344f69d3cb33b1e7056503",
+      "size": 20722
     },
     "src/preparation/validation.py": {
       "sha256": "b82fc967a44febd11fd1aa7983f9a859a9ffa092dac8b5cf5a3ecc441b999e65",
       "size": 885
     },
     "src/preparation/worker.py": {
-      "sha256": "c3323729dc21dcaa3ebc35844e7a53fad2750a3ca68b7f2e1607cdd4781972cb",
-      "size": 4422
+      "sha256": "c9e234c08d599110a9057a5802711365af44338ae43555c821a01259949c6180",
+      "size": 5995
     },
     "src/qsar/__init__.py": {
       "sha256": "60bf40a3d09cd2838b10c56aa72b49918acd73fb3a4c48cf62f3a266d20b9bab",
@@ -588,8 +588,8 @@
       "size": 6122
     },
     "src/ui/application.py": {
-      "sha256": "c2b1c64f129c7982868d34d8e6ef83d6b60378971bc9847d8679ffff020d11af",
-      "size": 25852
+      "sha256": "66cd8df13a37fd99c021c5509629fd45d45f28b4b6bcdb453a695af792943bdc",
+      "size": 26067
     },
     "src/ui/branding.py": {
       "sha256": "b0b8abb89e5a6b3d63002be88f59aadaae18738b997e81c18f2c5746ef4e378b",
@@ -736,8 +736,8 @@
       "size": 6642
     },
     "tests/test_ligand_preparation.py": {
-      "sha256": "df91d713b40b46591e55b048c91db2ee85631a306c6eec42dbdbee4e79f96923",
-      "size": 5226
+      "sha256": "e59b16fa57e8c41b44249b17858c3cabfb4891082ca1a46f5f3ccbff95452f6c",
+      "size": 5709
     },
     "tests/test_menu_and_empty_device.py": {
       "sha256": "9a88376ada9e12a13def9858eff1c757252eddb48fe1beca6578c89d3fe21989",
@@ -756,8 +756,8 @@
       "size": 2035
     },
     "tests/test_preparation_batch.py": {
-      "sha256": "e69e384f473ad3b9dbf07853dbb0b8c44998478e87e4b10cfa979ff317db32cc",
-      "size": 874
+      "sha256": "47133483b021286b173745812400de9f558704bf582b6e35e58f2a6b926cf893",
+      "size": 1846
     },
     "tests/test_qsar_audit_regressions.py": {
       "sha256": "a47592efda0f7f8bd0c370d0fb229a47899a78e6a46fee019e61bea75ccd7dc2",

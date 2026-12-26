@@ -56,9 +56,9 @@ class LigandConverter:
         self.calculation_cache = CalculationCache(self.project_root / ".calculation_cache" / "v1")
         self.preparation_seed = 42
         self.optimization_iters = (200, 1000)
-        self.preparation_timeout = 180
         self.settings_file = self.project_root / "settings/preparation.json"
         config = json.loads(self.settings_file.read_text(encoding="utf-8-sig")) if self.settings_file.exists() else {}
+        self.preparation_timeout = positive(config.get("timeout", 900), "timeout")
         self.preparation_workers = positive(config.get("workers", 4), "workers")
         self._preparation_local = local()
         self.prepared_results = {}
@@ -131,6 +131,9 @@ class LigandConverter:
         from src.preparation.validation import validated_molecule
         return validated_molecule(smiles)
 
+    def report_stage(self, stage, size=0):
+        """Overridden by the child process to notify its supervisor."""
+
     def smiles_to_pdbqt_meeko(self, smiles, name, output_path):
         output_path=Path(output_path)
         self._preparation_local.details={"backend":"meeko", "status":"started"}
@@ -139,9 +142,12 @@ class LigandConverter:
             if not MEEKO_AVAILABLE: raise RuntimeError("Meeko unavailable")
             if not self.optimization_iters or any(type(n) is not int or n<1 for n in self.optimization_iters):
                 raise ValueError("Optimization iteration limits must be positive integers")
+            self.report_stage("validation")
             mol=Chem.AddHs(self._validated_molecule(smiles))
+            complexity = mol.GetNumHeavyAtoms() + 3 * AllChem.CalcNumRotatableBonds(mol)
             details["embedding_attempts"]=[]
             for random_coords in (False,True):
+                self.report_stage("embedding_2" if random_coords else "embedding_1", complexity)
                 params=AllChem.ETKDGv3()
                 params.randomSeed=self.preparation_seed
                 params.useRandomCoords=random_coords
@@ -151,10 +157,13 @@ class LigandConverter:
                 details["embedding_attempts"].append({"random_coords":random_coords,"return_code":code})
                 if code==0: break
             if code!=0: raise ValueError("3D embedding failed after two ETKDGv3 attempts")
+            self.report_stage("optimization_1", complexity)
             if not AllChem.UFFHasAllMoleculeParams(mol):
                 raise ValueError("UFF parameters are unavailable for this ligand")
             details["optimization_attempts"]=[]
-            for iterations in self.optimization_iters:
+            for attempt, iterations in enumerate(self.optimization_iters, 1):
+                if attempt > 1:
+                    self.report_stage(f"optimization_{attempt}", complexity)
                 code=AllChem.UFFOptimizeMolecule(mol,maxIters=iterations)
                 details["optimization_attempts"].append({"max_iters":iterations,"return_code":code})
                 if code==0: break
@@ -163,8 +172,10 @@ class LigandConverter:
             if code!=0: raise ValueError("UFF did not converge within the permitted optimization attempts")
             if not all(math.isfinite(v) for xyz in mol.GetConformer().GetPositions() for v in xyz):
                 raise ValueError("Non-finite coordinates")
+            self.report_stage("meeko")
             setups=MoleculePreparation().prepare(mol)
             if not setups or len(setups)!=1: raise ValueError("Expected exactly one Meeko setup")
+            self.report_stage("pdbqt")
             text,success,error=PDBQTWriterLegacy.write_string(setups[0])
             if not success: raise ValueError(f"Meeko writer: {error}")
             artifact=text.encode("utf-8")
@@ -182,6 +193,7 @@ class LigandConverter:
         output_path=Path(output_path)
         self._preparation_local.details={"backend":"obabel","status":"started"}
         try:
+            self.report_stage("obabel")
             self._validated_molecule(smiles)
             with tempfile.TemporaryDirectory(prefix="obabel-ligand-") as directory:
                 source=Path(directory)/"ligand.smi"; target=Path(directory)/"ligand.pdbqt"
@@ -223,7 +235,7 @@ class LigandConverter:
                 "seed": self.preparation_seed, "hydrogens": "add",
                 "embedding": "ETKDGv3_then_random_ETKDGv3", "max_attempts": 1000,
                 "optimization": "UFF_strict" if backend == "meeko" else "backend_defined", "max_iters": list(self.optimization_iters),
-                "preparation_timeout": self.preparation_timeout,
+                "preparation_timeout": 180,  # legacy key placeholder, never an execution limit
                 "obabel_rigid": False}
         if backend == "obabel":
             executable = shutil.which("obabel")
@@ -238,16 +250,17 @@ class LigandConverter:
         def compute():
             with tempfile.TemporaryDirectory(prefix="prepare-") as directory:
                 path = Path(directory) / "ligand.pdbqt"
-                method = (self.smiles_to_pdbqt_meeko if spec["backend"] == "meeko"
-                          else self.smiles_to_pdbqt_obabel)
-                worker = getattr(self._preparation_local, "worker", None)
+                from threading import Event
+                from src.preparation.worker import Worker
+                shared = getattr(self._preparation_local, "worker", None)
+                worker = shared or Worker(Event())
                 with project_budget(self.project_root, preparation=True).reserve(1):
-                    if worker:
+                    try:
                         self._preparation_local.details = worker.run(spec, path, self.preparation_timeout)
-                        ok = self.last_preparation_details["status"] == "success"
-                    else:
-                        ok = method(spec["canonical_smiles"], spec["molecule_id"], path)
-                if not ok:
+                    finally:
+                        if not shared:
+                            worker.close()
+                if self.last_preparation_details["status"] != "success":
                     raise RuntimeError(self.last_preparation_details.get("error", "Ligand preparation failed"))
                 artifact = path.read_bytes()
                 validate_pdbqt(artifact)

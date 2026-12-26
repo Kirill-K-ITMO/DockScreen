@@ -171,7 +171,9 @@ class DockScreenApp:
         c = self.converter
         try:
             jobs = positive(int(console.input(f"Preparation jobs (current {c.preparation_workers}, capped at CPU budget): ").strip() or c.preparation_workers), "workers")
-            atomic_json(c.settings_file, dict(workers=jobs))
+            timeout = positive(int(console.input(f"Seconds per ligand (current {c.preparation_timeout}): ").strip() or c.preparation_timeout), "timeout")
+            atomic_json(c.settings_file, dict(workers=jobs, timeout=timeout))
+            c.preparation_timeout = timeout
             c.preparation_workers = jobs
             print_success("Ligand preparation settings saved")
         except (ValueError, OSError) as error:

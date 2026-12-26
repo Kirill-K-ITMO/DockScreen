@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 from src.core.cpu_budget import child_environment
 
@@ -38,6 +39,13 @@ def read_messages(stream, messages):
                 messages.put(json.loads(line[6:]))
     finally:
         messages.put(None)
+
+
+def stage_seconds(stage, complexity, remaining):
+    """Reserve up to 12% for later work. Unused time rolls forward."""
+    reserve = {"embedding_1": .12, "embedding_2": .08, "optimization_1": .06,
+               "optimization_2": .03}.get(stage, 0)
+    return remaining * (1 - reserve / (1 + complexity / 60))
 
 
 class Worker:
@@ -78,6 +86,10 @@ class Worker:
         proc.stdout.close()
 
     def run(self, spec, path, timeout):
+        started = time.monotonic()
+        limit = deadline = started + timeout
+        stage = "startup"
+        history = []
         try:
             if self.process is None:
                 self.start()
@@ -86,11 +98,28 @@ class Worker:
             stream.flush()
             while not self.stop.is_set():
                 try:
-                    result = self.messages.get(timeout=.1)
+                    left = limit - time.monotonic()
+                    if left <= 0:
+                        self.close()
+                        elapsed = time.monotonic() - started
+                        return dict(status="failed", stage=stage, elapsed=elapsed,
+                                    category="timeout", stages=history, timeout=timeout,
+                                    error=f"Preparation timeout at {stage} after {elapsed:.3f}s (limit {timeout}s)")
+                    result = self.messages.get(timeout=min(.1, left))
                 except queue.Empty:
                     continue
                 if result is None:
                     raise ChildProcessError(f"Preparation worker exited ({self.process.poll()})")
+                now = time.monotonic()
+                if now >= limit:
+                    continue
+                if "begin" in result:
+                    stage = result["begin"]
+                    seconds = stage_seconds(stage, result["complexity"], deadline - now)
+                    limit = min(deadline, now + seconds)
+                    history.append(dict(stage=stage, offset=now-started, budget=seconds))
+                    continue
+                result.update(stage=stage, elapsed=now-started, stages=history, timeout=timeout)
                 return result
             raise InterruptedError("Preparation cancelled")
         except BaseException:
@@ -109,6 +138,7 @@ def serve(parent):
             return
     from src.preparation.ligands import LigandConverter
     converter = LigandConverter.chemistry_only()
+    converter.report_stage = lambda stage, size=0: send(dict(begin=stage, complexity=size))
     for line in sys.stdin.buffer:
         spec, path, timeout = json.loads(line)
         converter.preparation_seed = spec["seed"]

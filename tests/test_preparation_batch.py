@@ -17,3 +17,25 @@ def test_parallel_equivalence_and_duplicates(tmp_path):
         hashes.append([x['artifact_sha'] for x in converter.prepared_results.values()])
         assert converter.convert_list(rows)['cached'] == 4
     assert hashes[0] == hashes[1]
+
+
+def test_deadline_and_worker_replacement(tmp_path):
+    import threading
+    from src.preparation.worker import Worker, stage_seconds
+    converter = LigandConverter(tmp_path)
+    assert converter.preparation_timeout == 900
+    worker = Worker(threading.Event())
+    converter._preparation_local.worker = worker
+    converter.preparation_timeout = .01
+    try:
+        assert not converter.convert_single("late", "CCO")
+        assert worker.process is None
+        assert converter.last_preparation_details["category"] == "timeout"
+        assert not (converter.output_dir / "late.pdbqt").exists()
+        converter.preparation_timeout = 90
+        assert converter.convert_single("ready", "CCO")
+        assert converter.prepared_results["ready"]["preparation_details"]["stage"] == "pdbqt"
+    finally:
+        worker.close()
+    assert 0 < stage_seconds("embedding_1", 5, 50) < stage_seconds("embedding_1", 90, 50) < 50
+    assert stage_seconds("pdbqt", 5, 20) == 20

@@ -6,7 +6,17 @@ from src.preparation import ligands as module
 @pytest.fixture
 def converter(tmp_path):return LigandConverter(tmp_path)
 
-def test_uff_retry_converges_and_metadata(converter,monkeypatch):
+@pytest.fixture
+def local_chemistry(converter, monkeypatch):
+    # Unit-level native call mocks must run in this interpreter.
+    from src.preparation.worker import Worker
+    def run(worker, spec, path, timeout):
+        converter.smiles_to_pdbqt_meeko(spec["canonical_smiles"], spec["molecule_id"], path)
+        return converter.last_preparation_details
+    monkeypatch.setattr(Worker, "run", run)
+
+
+def test_uff_retry_converges_and_metadata(converter,monkeypatch,local_chemistry):
     codes=iter([1,0]);calls=[]
     def optimize(mol,**kw):calls.append(kw['maxIters']);return next(codes)
     monkeypatch.setattr(module.AllChem,'UFFOptimizeMolecule',optimize)
@@ -15,7 +25,7 @@ def test_uff_retry_converges_and_metadata(converter,monkeypatch):
     assert len(r['preparation_details']['optimization_attempts'])==2
     assert converter.prepare_cached('OCC')['cache_hit']
 
-def test_nonconvergence_no_output_no_cache(converter,monkeypatch):
+def test_nonconvergence_no_output_no_cache(converter,monkeypatch,local_chemistry):
     monkeypatch.setattr(module.AllChem,'UFFOptimizeMolecule',lambda *a,**kw:1)
     p=converter.output_dir/'bad.pdbqt';p.write_text('old file')
     assert not converter.smiles_to_pdbqt_meeko('CCO','bad',p)
@@ -23,11 +33,11 @@ def test_nonconvergence_no_output_no_cache(converter,monkeypatch):
     with pytest.raises(RuntimeError,match='converge'):converter.prepare_cached('CCO')
     assert not converter.calculation_cache.statistics().get('preparation')
 
-def test_missing_uff_parameters(converter,monkeypatch):
+def test_missing_uff_parameters(converter,monkeypatch,local_chemistry):
     monkeypatch.setattr(module.AllChem,'UFFHasAllMoleculeParams',lambda mol:False)
     with pytest.raises(RuntimeError,match='parameters'):converter.prepare_cached('CCO')
 
-def test_embedding_failure(converter,monkeypatch):
+def test_embedding_failure(converter,monkeypatch,local_chemistry):
     monkeypatch.setattr(module.AllChem,'EmbedMolecule',lambda *a,**kw:-1)
     with pytest.raises(RuntimeError,match='embedding'):converter.prepare_cached('CCO')
     assert len(converter.last_preparation_details['embedding_attempts'])==2
@@ -36,7 +46,7 @@ def test_embedding_failure(converter,monkeypatch):
 def test_graph_gate(converter,smiles):
     with pytest.raises(ValueError):converter.prepare_cached(smiles)
 
-def test_meeko_failed_writer_no_artifact(converter,monkeypatch):
+def test_meeko_failed_writer_no_artifact(converter,monkeypatch,local_chemistry):
     monkeypatch.setattr(module.PDBQTWriterLegacy,'write_string',lambda *a:('garbage',False,'writer failure'))
     with pytest.raises(RuntimeError,match='writer failure'):converter.prepare_cached('CCO')
 
@@ -77,7 +87,7 @@ def test_changed_optimization_policy_invalidates_cache(converter):
 def test_obabel_timeout_cleans_output(converter,monkeypatch):
     import subprocess
     def timeout(*a,**kw):
-        assert kw['timeout']==180
+        assert kw['timeout']==900
         assert '-xr' not in a[0]
         raise subprocess.TimeoutExpired(a[0],180)
     monkeypatch.setattr(module.subprocess,'run',timeout)
