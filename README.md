@@ -1,12 +1,12 @@
-# DockScreen 0.5.2
+# DockScreen 0.5.3
 
 ![DockScreen](assets/dockscreen-logo.svg)
 
 [Русская инструкция](README_RU.md)
 
-Version 0.5.2 adds audit fixes, a shared docking/ADMET environment and PyTorch auto/gpu/cpu selection. See [environment/device setup](docs/environment_device.md). Windows x64 / Python 3.12 / CPU workflows were tested; CUDA execution is experimental and has not been validated on a real GPU. Full Linux/macOS installation remains unverified.
+Version 0.5.3 adds audit fixes, a shared docking/ADMET environment and PyTorch auto/gpu/cpu selection. See [environment/device setup](docs/environment_device.md). Windows x64 / Python 3.12 / CPU workflows were tested; CUDA execution is experimental and has not been validated on a real GPU. Full Linux/macOS installation remains unverified.
 
-Version **0.5.2** includes optional QSARtuna training and library screening. Packaged downloads are provided through [GitHub Releases](https://github.com/Kirill-K-ITMO/DockScreen/releases); installation from a release or a source checkout is described below.
+Version **0.5.3** includes optional QSARtuna training and library screening. Packaged downloads are provided through [GitHub Releases](https://github.com/Kirill-K-ITMO/DockScreen/releases); installation from a release or a source checkout is described below.
 
 DockScreen helps you prepare small molecules, dock them to prepared proteins, and explore the resulting candidates. Start with the numbered terminal menu; commands for repeatable runs are included below.
 
@@ -24,7 +24,7 @@ These are computational decision aids. They do not establish measured activity, 
 
 ## 1. Install and open
 
-After publication, download **0.5.2** from [GitHub Releases](https://github.com/Kirill-K-ITMO/DockScreen/releases/tag/v0.5.2).
+After publication, download **0.5.3** from [GitHub Releases](https://github.com/Kirill-K-ITMO/DockScreen/releases/tag/v0.5.3).
 For Windows, the archive with Vina is the simplest option. Git is only needed
 for the optional clone method below. Python and Python dependencies are installed
 separately; they are not bundled in either archive.
@@ -32,7 +32,7 @@ separately; they are not bundled in either archive.
 ### Windows: download a release
 
 1. Install **Python 3.12, 64-bit**, with the **Python launcher** from [python.org](https://www.python.org/downloads/windows/). In PowerShell, check that `py -3.12 --version` prints Python 3.12.
-2. On the release page, expand **Assets** and download **`DockScreen_0.5.2-Windows-with-Vina.zip`**. It includes the tested Vina executable. The `DockScreen_0.5.2-source.zip` and GitHub's **Source code** archives contain source files and require Vina separately.
+2. On the release page, expand **Assets** and download **`DockScreen_0.5.3-Windows-with-Vina.zip`**. It includes the tested Vina executable. The `DockScreen_0.5.3-source.zip` and GitHub's **Source code** archives contain source files and require Vina separately.
 3. Extract the archive into a writable folder and open the extracted **`DockScreen`** folder containing `INSTALL.cmd` and `main.py`. Do not launch from inside the ZIP.
 4. Run **INSTALL.cmd** and wait for completion. Internet access is needed to download dependencies. The installer creates `.venv` for docking and analysis. The current installer asks about optional ADMET (same `.venv`) and QSARtuna (`.venv-qsar`); answer `y` to include each, or Enter to skip it.
 5. Run **CHECK.cmd**. Once the readiness check succeeds, run **START.cmd**. Enter a menu number and press Enter; enter `0` to exit.
@@ -41,7 +41,7 @@ The release also provides **`SHA256SUMS.txt`**. You can compare a downloaded arc
 with its listed SHA-256 using PowerShell:
 
 ```powershell
-Get-FileHash .\DockScreen_0.5.2-Windows-with-Vina.zip -Algorithm SHA256
+Get-FileHash .\DockScreen_0.5.3-Windows-with-Vina.zip -Algorithm SHA256
 ```
 
 <details>
@@ -50,11 +50,11 @@ Get-FileHash .\DockScreen_0.5.2-Windows-with-Vina.zip -Algorithm SHA256
 With Git installed, open a terminal in the folder where you want to keep DockScreen:
 
 ```bash
-git clone --branch v0.5.2 --depth 1 https://github.com/Kirill-K-ITMO/DockScreen.git DockScreen
+git clone --branch v0.5.3 --depth 1 https://github.com/Kirill-K-ITMO/DockScreen.git DockScreen
 cd DockScreen
 ```
 
-This selects the fixed **v0.5.2** release. The tag becomes available when the release is published.
+This selects the fixed **v0.5.3** release. The tag becomes available when the release is published.
 Without Git, download the release's **Source code (zip)** and extract it; then open
 the folder containing `main.py`. A source checkout does not contain Vina or Python
 environments.
@@ -98,7 +98,7 @@ neither is required for docking.
 
 Docking/ADMET dependency pins are in **pyproject.toml**, in the `docking`, `admet` and `test`
 groups. The installer reads this list; optional QSARtuna has a separate pinned environment profile. The installer combines docking and ADMET in `.venv`; QSARtuna remains separate because Jazzy pins RDKit 2024.3.1 while ADMET requires >=2025.9.5. See the [verified dependency and device policy](docs/environment_device.md). A `pip install dockscreen` installation is not
-part of release 0.5.2; use one of the GitHub methods above.
+part of release 0.5.3; use one of the GitHub methods above.
 
 To install all components, one command is enough:
 
@@ -313,7 +313,7 @@ QSAR has no automatic time limit. To resume an interrupted training run, use
 or pass `--qsar-train RUN --qsar-resume`. Unfinished model families restart.
 There is no custom ensemble or applicability-domain claim.
 
-In **0.5.2**, after choosing a screening library you can optionally apply ADMET
+In **0.5.3**, after choosing a screening library you can optionally apply ADMET
 filters: Bioavailability_Ma ≥ **0.30**, DILI ≤ **0.85**, ClinTox ≤ **0.85**.
 Each limit is optional and editable. These are model scores, not percentages or
 clinical safety guarantees. The original CSV stays unchanged; a full audit and
@@ -401,7 +401,19 @@ Up to 100000 input rows is an input-size limit, not a guarantee of ranking 10000
 
 The installer refuses to modify shared environments connected by links. Install into a clean folder for a separate installation.
 
-Native RDKit/Meeko preparation has no enforced process wall-clock timeout. Vina tasks have configurable timeouts. Cache reuse depends on molecular identity, engine, settings and implementation. Keep caches on local storage; partition independent cluster jobs into separate projects, outputs and caches. PyTorch neural modules can select CUDA; ordinary Vina has no GPU acceleration here. There is no MPI or automatic multi-node distribution. [Slurm example](examples/slurm_screening.sh) needs adaptation to your scheduler.
+### Ligand preparation
+
+Menu **22** saves project settings in `settings/preparation.json`. Defaults are `{"workers":4,"timeout":900,"retry":"skip"}`. Each active worker reserves one CPU within the application's shared project budget (menu **10**). Separate application instances have separate budgets. Workers are started on misses and reused. Canonical duplicates share a computation within a batch. New, cached, skipped, errors and duplicates are separate counts. Timeouts are a subset of new errors. ETA can change sharply when moving from hits to slow calculations.
+
+The per-ligand deadline starts on dispatch after identity checks, file lock and CPU admission. It includes cold worker startup, validation in the worker, embedding, UFF and writing PDBQT. The parent kills an overdue worker, then starts another on demand. Stage limits reserve up to 12%, 8%, 6% and 3% of remaining time for subsequent work at the first and second embedding and UFF attempts, respectively. Divide each reserve by 1 + (heavy atoms + 3 × rotatable bonds) / 60. Unused time carries forward. A stage can time out early. This scheduling heuristic never changes ETKDGv3, the seed, iteration limits or convergence checks. Native calls are never resumed from partial coordinates.
+
+- `skip` reuses completed failures for identical scientific parameters. A longer limit reopens timed-out work.
+- `timeouts` retries all prior timeouts. `all` retries all failures. Both reuse valid successes. Explicit force bypasses both decisions.
+- Crashes, interrupted attempts, startup timeouts and unclassified infrastructure errors are retried. The SQLite attempts journal retains the reason. Only exact known embedding and UFF errors from 0.5.2 are reusable.
+
+Keep the local v1 database with its project. No bulk migration is required. The former implementation hash and timeout 180 in the key identify the reviewed 0.5.2 protocol. Actual execution limits are recorded separately. Changing chemistry requires a new protocol identifier. Identity, versions, graph policy, platform, seed, optimization settings, checksums and PDBQT are checked. Cross-platform byte identity is not assumed.
+
+Vina tasks have configurable timeouts. Cache reuse depends on molecular identity, engine, settings and implementation. Keep caches on local storage; partition independent cluster jobs into separate projects, outputs and caches. PyTorch neural modules can select CUDA; ordinary Vina has no GPU acceleration here. There is no MPI or automatic multi-node distribution. [Slurm example](examples/slurm_screening.sh) needs adaptation to your scheduler.
 
 Preparation does not select pH-dependent microstates, enumerate tautomers/stereoisomers or repair unsuitable proteins. A connected valid structure is not evidence of chemical stability. The included technical receptor example has documented preparation gaps. Score-derived Ki/pKi uses 298.15 K as a conversion parameter, not a Vina simulation temperature; see [conversion details](docs/affinity_estimates.md).
 

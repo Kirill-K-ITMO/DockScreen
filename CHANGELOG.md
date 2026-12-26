@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 — 2026-12-26
+
+- Parallel ligand preparation, adaptive hard deadlines and persistent failure retry policy. Preserves compatible v1 artifacts.
+
 ## 0.5.2 — prepared 2026-12-02
 
 - Defer the optional QSAR deserializer import until after bundle, environment and explicit trust checks, so rejection-path tests also run in base-only installations without dill.

@@ -1,12 +1,13 @@
 """Content-addressed, transactional cache for a single-host docking workflow.
 
-Only successful validated computations are reusable. Names and run IDs are
+Only validated successes supply artifacts. Preparation may also skip terminal failures. Names and run IDs are
 labels, never cache keys. SQLite contains both metadata and artifact bytes so
 an interrupted commit cannot expose half of a result. Keep this DB on local disk.
 """
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
+import time
 from dataclasses import dataclass
 import hashlib
 import json
@@ -16,7 +17,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 from typing import Callable
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 def json_text(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"),
@@ -142,13 +143,31 @@ class CalculationCache:
             return None
         return CacheResult(key, value, artifact, True)
 
+    @contextmanager
+    def _key_lock(self, key, stop):
+        lock = FileLock(str(self.locks / f"{key}.lock"))
+        end = time.monotonic() + self.lock_timeout
+        while True:
+            if stop and stop.is_set():
+                raise InterruptedError("Preparation cancelled")
+            try:
+                lock.acquire(timeout=min(.2, max(0, end - time.monotonic())))
+                break
+            except Timeout:
+                if time.monotonic() >= end:
+                    raise
+        try:
+            yield
+        finally:
+            lock.release()
+
     def get_or_compute(self, kind: str, spec: dict,
                        compute: Callable[[], tuple[dict, bytes]], *,
-                       force: bool = False) -> CacheResult:
+                       force: bool = False, previous_failure=None, stop=None) -> CacheResult:
         key = self.key_for(kind, spec)
         # Different keys compute in parallel. Re-check after acquiring this lock
         # so simultaneous requests for the same calculation do not duplicate work.
-        with FileLock(str(self.locks / f"{key}.lock"), timeout=self.lock_timeout):
+        with self._key_lock(key, stop):
             # Owning the key lock proves no earlier attempt still owns it, even
             # when its last successful result remains available after a crash.
             with closing(self._connect()) as db, db:
@@ -159,6 +178,10 @@ class CalculationCache:
                 if previous is not None:
                     return previous
             with closing(self._connect()) as db, db:
+                if previous_failure and not force:
+                    row = db.execute("SELECT status,error FROM attempts WHERE key=? AND kind=? "
+                                     "ORDER BY id DESC LIMIT 1", (key, kind)).fetchone()
+                    previous_failure(row)
                 attempt = db.execute("INSERT INTO attempts(key,kind,status) VALUES (?,?,'running')",
                                      (key, kind)).lastrowid
             try:
@@ -175,14 +198,27 @@ class CalculationCache:
                                (attempt,))
             except BaseException as error:
                 with closing(self._connect()) as db, db:
-                    db.execute("UPDATE attempts SET status='failed',error=?,finished=CURRENT_TIMESTAMP WHERE id=?",
-                               (str(error)[:4000], attempt))
+                    status, message = "failed", str(error)[:4000]
+                    if previous_failure:
+                        if isinstance(error, (KeyboardInterrupt, InterruptedError, SystemExit)):
+                            status = "interrupted"
+                        category = ("interrupted" if status == "interrupted" else
+                                    "crash" if isinstance(error, (ChildProcessError, BrokenPipeError)) else "temporary")
+                        details = getattr(error, "details", dict(category=category, error=message))
+                        message = json_text({"preparation_v1": details})
+                    db.execute("UPDATE attempts SET status=?,error=?,finished=CURRENT_TIMESTAMP WHERE id=?",
+                               (status, message, attempt))
                 raise
             return CacheResult(key, payload, artifact, False)
 
     def clear(self, kind: str | None = None) -> int:
         """Clear reusable entries only. Call after workers stop; never delete runs."""
         with closing(self._connect()) as db, db:
+            if kind in (None, "preparation"):
+                # Preserve the journal and invalidate decisions on explicit clear.
+                db.execute("INSERT INTO attempts(key,kind,status,finished) "
+                           "SELECT DISTINCT key,kind,'cleared',CURRENT_TIMESTAMP FROM attempts "
+                           "WHERE kind='preparation' AND status='failed'")
             cursor = (db.execute("DELETE FROM entries WHERE kind=?", (kind,)) if kind
                       else db.execute("DELETE FROM entries"))
             return cursor.rowcount

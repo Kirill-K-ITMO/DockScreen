@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import csv
+import json
+from src.core.cpu_budget import positive, project_budget
 import math
 from threading import local
+from src.preparation.failures import (MODES, InvalidStructure, PreparationFailure,
+                                      check_previous, classify)
 import importlib.metadata
 import platform
 import tempfile
@@ -54,7 +58,13 @@ class LigandConverter:
         self.calculation_cache = CalculationCache(self.project_root / ".calculation_cache" / "v1")
         self.preparation_seed = 42
         self.optimization_iters = (200, 1000)
-        self.preparation_timeout = 180
+        self.settings_file = self.project_root / "settings/preparation.json"
+        config = json.loads(self.settings_file.read_text(encoding="utf-8-sig")) if self.settings_file.exists() else {}
+        self.retry_mode = config.get("retry", "skip")
+        if self.retry_mode not in MODES:
+            raise ValueError(f"Unknown preparation retry mode: {self.retry_mode}")
+        self.preparation_timeout = positive(config.get("timeout", 900), "timeout")
+        self.preparation_workers = positive(config.get("workers", 4), "workers")
         self._preparation_local = local()
         self.prepared_results = {}
         self.data_dir = self.project_root / "data"
@@ -80,6 +90,13 @@ class LigandConverter:
         # Check tool availability
         self._check_tools()
     
+    @classmethod
+    def chemistry_only(cls):
+        instance = cls.__new__(cls)
+        instance._preparation_local = local()
+        instance.logger = logging.getLogger(__name__)
+        return instance
+
     def _setup_logging(self):
         """Configure logging to track conversion progress."""
         logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -119,6 +136,9 @@ class LigandConverter:
         from src.preparation.validation import validated_molecule
         return validated_molecule(smiles)
 
+    def report_stage(self, stage, size=0):
+        self.last_preparation_details["stage"] = stage
+
     def smiles_to_pdbqt_meeko(self, smiles, name, output_path):
         output_path=Path(output_path)
         self._preparation_local.details={"backend":"meeko", "status":"started"}
@@ -127,9 +147,12 @@ class LigandConverter:
             if not MEEKO_AVAILABLE: raise RuntimeError("Meeko unavailable")
             if not self.optimization_iters or any(type(n) is not int or n<1 for n in self.optimization_iters):
                 raise ValueError("Optimization iteration limits must be positive integers")
+            self.report_stage("validation")
             mol=Chem.AddHs(self._validated_molecule(smiles))
+            complexity = mol.GetNumHeavyAtoms() + 3 * AllChem.CalcNumRotatableBonds(mol)
             details["embedding_attempts"]=[]
             for random_coords in (False,True):
+                self.report_stage("embedding_2" if random_coords else "embedding_1", complexity)
                 params=AllChem.ETKDGv3()
                 params.randomSeed=self.preparation_seed
                 params.useRandomCoords=random_coords
@@ -139,10 +162,13 @@ class LigandConverter:
                 details["embedding_attempts"].append({"random_coords":random_coords,"return_code":code})
                 if code==0: break
             if code!=0: raise ValueError("3D embedding failed after two ETKDGv3 attempts")
+            self.report_stage("optimization_1", complexity)
             if not AllChem.UFFHasAllMoleculeParams(mol):
                 raise ValueError("UFF parameters are unavailable for this ligand")
             details["optimization_attempts"]=[]
-            for iterations in self.optimization_iters:
+            for attempt, iterations in enumerate(self.optimization_iters, 1):
+                if attempt > 1:
+                    self.report_stage(f"optimization_{attempt}", complexity)
                 code=AllChem.UFFOptimizeMolecule(mol,maxIters=iterations)
                 details["optimization_attempts"].append({"max_iters":iterations,"return_code":code})
                 if code==0: break
@@ -151,8 +177,10 @@ class LigandConverter:
             if code!=0: raise ValueError("UFF did not converge within the permitted optimization attempts")
             if not all(math.isfinite(v) for xyz in mol.GetConformer().GetPositions() for v in xyz):
                 raise ValueError("Non-finite coordinates")
+            self.report_stage("meeko")
             setups=MoleculePreparation().prepare(mol)
             if not setups or len(setups)!=1: raise ValueError("Expected exactly one Meeko setup")
+            self.report_stage("pdbqt")
             text,success,error=PDBQTWriterLegacy.write_string(setups[0])
             if not success: raise ValueError(f"Meeko writer: {error}")
             artifact=text.encode("utf-8")
@@ -162,7 +190,7 @@ class LigandConverter:
             return True
         except Exception as error:
             output_path.unlink(missing_ok=True)
-            details.update(status="failed",error=str(error))
+            details.update(status="failed",error=str(error), category=classify(error, self.last_preparation_details.get("stage", "")))
             self.logger.error("%s: %s",name,error)
             return False
 
@@ -170,8 +198,9 @@ class LigandConverter:
         output_path=Path(output_path)
         self._preparation_local.details={"backend":"obabel","status":"started"}
         try:
+            self.report_stage("obabel")
             self._validated_molecule(smiles)
-            with tempfile.TemporaryDirectory(prefix="obabel-ligand-") as directory:
+            with tempfile.TemporaryDirectory(prefix="obabel-ligand-", dir=output_path.parent) as directory:
                 source=Path(directory)/"ligand.smi"; target=Path(directory)/"ligand.pdbqt"
                 canonical,_=molecule_identity(smiles)
                 source.write_text(canonical+" ligand\n",encoding="utf-8")
@@ -184,7 +213,7 @@ class LigandConverter:
             return True
         except Exception as error:
             output_path.unlink(missing_ok=True)
-            self.last_preparation_details.update(status="failed",error=str(error))
+            self.last_preparation_details.update(status="failed",error=str(error), category=classify(error, self.last_preparation_details.get("stage", "")))
             self.logger.error("%s: %s",name,error)
             return False
 
@@ -205,12 +234,13 @@ class LigandConverter:
         spec = {"molecule_id": molecule_id, "canonical_smiles": canonical,
                 "backend": backend, "versions": versions,
                 "platform": platform.platform(), "python": platform.python_version(),
-                "implementation_sha": digest(Path(__file__).read_bytes()),
+                # Frozen 0.5.2 protocol ID. Bump for chemistry changes only.
+                "implementation_sha": "9028920ec6c34c65356205fe54e47680b1c1cb4574298167e81e7fa5403dc07a",
                 "graph_policy_sha": digest(Path(__file__).with_name("validation.py").read_bytes()),
                 "seed": self.preparation_seed, "hydrogens": "add",
                 "embedding": "ETKDGv3_then_random_ETKDGv3", "max_attempts": 1000,
                 "optimization": "UFF_strict" if backend == "meeko" else "backend_defined", "max_iters": list(self.optimization_iters),
-                "preparation_timeout": self.preparation_timeout,
+                "preparation_timeout": 180,  # legacy key placeholder, never an execution limit
                 "obabel_rigid": False}
         if backend == "obabel":
             executable = shutil.which("obabel")
@@ -221,20 +251,60 @@ class LigandConverter:
 
     def prepare_cached(self, smiles: str, force: bool = False) -> dict:
         """Return an exact, validated artifact path; never infer success from an alias."""
-        spec = self.preparation_spec(smiles)
+        self._preparation_local.details = {}
+        worker_state = getattr(self._preparation_local, "worker", None)
+        def previous(row):
+            try:
+                check_previous(row, self.retry_mode, self.preparation_timeout)
+            except PreparationFailure as failure:
+                self._preparation_local.details = dict(failure.details, skipped=True)
+                raise
+        options = dict(force=force, previous_failure=previous, stop=getattr(worker_state, "stop", None))
+        try:
+            spec = self.preparation_spec(smiles)
+        except ValueError as error:
+            if not isinstance(smiles, str):
+                raise
+            # Invalid graphs have no canonical ID. Never confuse them with a
+            # valid preparation or cache configuration errors as invalid input.
+            try:
+                self._validated_molecule(smiles)
+                molecule_identity(smiles)
+            except ValueError:
+                invalid = dict(raw_sha=digest(smiles.encode()), rdkit=importlib.metadata.version("rdkit"),
+                               graph_policy_sha=digest(Path(__file__).with_name("validation.py").read_bytes()))
+                details = dict(category="invalid", stage="validation", error=str(error))
+                def reject():
+                    raise InvalidStructure(details)
+                return self.calculation_cache.get_or_compute("preparation", invalid, reject, **options)
+            raise
         def compute():
             with tempfile.TemporaryDirectory(prefix="prepare-") as directory:
                 path = Path(directory) / "ligand.pdbqt"
-                method = (self.smiles_to_pdbqt_meeko if spec["backend"] == "meeko"
-                          else self.smiles_to_pdbqt_obabel)
-                if not method(spec["canonical_smiles"], spec["molecule_id"], path):
-                    raise RuntimeError(self.last_preparation_details.get("error", "Ligand preparation failed"))
+                from threading import Event
+                from src.preparation.worker import Worker
+                shared = getattr(self._preparation_local, "worker", None)
+                worker = shared or Worker(Event())
+                with project_budget(self.project_root, preparation=True).reserve(1, worker.stop):
+                    try:
+                        self._preparation_local.details = worker.run(spec, path, self.preparation_timeout)
+                    finally:
+                        if not shared:
+                            worker.close()
+                if self.last_preparation_details["status"] != "success":
+                    details = self.last_preparation_details
+                    details.setdefault("category", "temporary")
+                    raise PreparationFailure(details)
                 artifact = path.read_bytes()
                 validate_pdbqt(artifact)
                 return {"spec": spec, "molecule_id": spec["molecule_id"],
                         "canonical_smiles": spec["canonical_smiles"],
                         "preparation_details": dict(self.last_preparation_details)}, artifact
-        entry = self.calculation_cache.get_or_compute("preparation", spec, compute, force=force)
+        entry = self.calculation_cache.get_or_compute("preparation", spec, compute, **options)
+        validate_pdbqt(entry.artifact)
+        if any(entry.payload.get(k) != spec[k] for k in ("canonical_smiles", "molecule_id")) or entry.payload.get("spec") != spec:
+            raise ValueError("Preparation provenance mismatch")
+        self._preparation_local.details = dict(entry.payload.get("preparation_details", {}), cache_hit=entry.hit)
         # Content hash also distinguishes forced, potentially stochastic preparations.
         path = (self.project_root / "output" / "prepared" / entry.key /
                 (digest(entry.artifact) + ".pdbqt"))
@@ -245,6 +315,9 @@ class LigandConverter:
 
     def convert_single(self, name: str, smiles: str, force: bool = False) -> bool:
         """Compatibility API: publish a verified alias only after preparation succeeds."""
+        return self._publish(name, lambda: self.prepare_cached(smiles, force=force))
+
+    def _publish(self, name, obtain):
         self.validate_name(name)
         output_file = self.output_dir / f"{name}.pdbqt"
         sidecar = output_file.with_suffix(".json")
@@ -252,7 +325,7 @@ class LigandConverter:
         with FileLock(str(self.calculation_cache.locks / f"alias-{alias_key}.lock")):
             self.prepared_results.pop(name, None)
             try:
-                prepared = self.prepare_cached(smiles, force=force)
+                prepared = obtain()
                 atomic_write(output_file, Path(prepared["path"]).read_bytes())
                 atomic_json(sidecar, prepared)
                 self.prepared_results[name] = prepared
@@ -298,12 +371,13 @@ class LigandConverter:
         self._reset_stats()
         rows=list(ligands);self.stats["total"]=len(rows)
         counts=Counter(str(name).strip().casefold() for name,smiles in rows)
+        valid = []
         for name,smiles in rows:
             try:
                 name=self.validate_name(name)
                 if counts[name.casefold()]>1: raise ValueError("Duplicate ligand name in this batch")
                 if not isinstance(smiles,str) or not smiles.strip(): raise ValueError("Empty SMILES")
-                self.convert_single(name,smiles.strip(),force=force)
+                valid.append((name, smiles.strip()))
             except (ValueError,TypeError) as error:
                 try:
                     safe_name = self.validate_name(name)
@@ -318,6 +392,15 @@ class LigandConverter:
                     self.prepared_results.pop(safe_name, None)
                 self.stats["failed"]+=1;self.stats["errors"].append((str(name),str(error)))
                 self.logger.error("%s: %s",name,error)
+        from src.preparation.batch import prepare_batch, unwrap
+        from src.ui.progress import WorkProgress
+        with WorkProgress("Ligand preparation", len(valid)) as progress:
+            results = prepare_batch(self, (v for _, v in valid), progress, force)
+        for (name, _), result in zip(valid, results):
+            self._publish(name, lambda: unwrap(result))
+        self.stats["skipped"] = sum(bool(getattr(r, "skipped", False)) for r in results)
+        self.stats["timeouts"] = sum(getattr(r, "details", {}).get("category") == "timeout"
+                                     and not getattr(r, "skipped", False) for r in results)
         return self.stats
 
     def get_converted_ligands(self) -> List[Path]:

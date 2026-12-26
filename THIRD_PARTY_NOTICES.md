@@ -1,6 +1,6 @@
 # Third-party components and notices
 
-Dependency inventory inherited from the inspected package versions of 2026-10-30. Retained historical inventory; current source version: DockScreen 0.5.2. The project's [MIT License](LICENSE) covers its original code; it does not replace third-party licenses or data terms.
+Dependency inventory inherited from the inspected package versions of 2026-10-30. Retained historical inventory; current source version: DockScreen 0.5.3. The project's [MIT License](LICENSE) covers its original code; it does not replace third-party licenses or data terms.
 
 This archive contains application source, documentation, example/provenance tables and license-text snapshots. It does not bundle Python, Python package wheels, Vina, Open Babel, ChimeraX, or the RDKit SA-score implementation/model. Dependencies are installed separately. Scientific citations are in [docs/references.md](docs/references.md).
 

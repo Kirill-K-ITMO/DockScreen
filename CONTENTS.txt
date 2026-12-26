@@ -109,9 +109,12 @@ src/docking/affinity.py
 src/docking/targets.py
 src/docking/vina.py
 src/preparation/__init__.py
+src/preparation/batch.py
+src/preparation/failures.py
 src/preparation/inputs.py
 src/preparation/ligands.py
 src/preparation/validation.py
+src/preparation/worker.py
 src/qsar/__init__.py
 src/qsar/admet_filter.py
 src/qsar/catalogue.py
@@ -186,6 +189,8 @@ tests/test_menu_and_empty_device.py
 tests/test_pareto_csv.py
 tests/test_pareto_selection.py
 tests/test_preflight_portability.py
+tests/test_preparation_batch.py
+tests/test_preparation_failures.py
 tests/test_qsar_audit_regressions.py
 tests/test_qsar_classification.py
 tests/test_qsar_data.py
