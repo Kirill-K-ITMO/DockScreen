@@ -110,6 +110,7 @@ src/docking/targets.py
 src/docking/vina.py
 src/preparation/__init__.py
 src/preparation/batch.py
+src/preparation/failures.py
 src/preparation/inputs.py
 src/preparation/ligands.py
 src/preparation/validation.py
@@ -189,6 +190,7 @@ tests/test_pareto_csv.py
 tests/test_pareto_selection.py
 tests/test_preflight_portability.py
 tests/test_preparation_batch.py
+tests/test_preparation_failures.py
 tests/test_qsar_audit_regressions.py
 tests/test_qsar_classification.py
 tests/test_qsar_data.py

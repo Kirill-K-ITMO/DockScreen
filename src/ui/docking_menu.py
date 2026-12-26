@@ -110,7 +110,8 @@ def docking_menu(app, console, *, library_path=None, source_metadata=None):
                 entry.update(status='prepared', preparation=record)
             except Exception as error:
                 failures.append((name, str(error)))
-                entry.update(status='preparation_failed', error=str(error))
+                entry.update(status='preparation_failed', error=str(error),
+                             details=getattr(error, 'details', {}), skipped=getattr(error, 'skipped', False))
             finally:
                 inputs.append(entry)
     for name, error in failures:

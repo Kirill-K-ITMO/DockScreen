@@ -22,7 +22,7 @@ def prepare_batch(converter, smiles, progress, force=False):
     slots = min(positive(converter.preparation_workers, "workers"), budget.total) if real else 1
     stop = threading.Event()
     workers = []
-    counts = dict(new=0, cached=0, errors=0)
+    counts = dict(new=0, cached=0, skipped=0, errors=0, timeouts=0, duplicates=0)
 
     def task(value):
         try:
@@ -39,11 +39,19 @@ def prepare_batch(converter, smiles, progress, force=False):
     def complete(indices, result):
         for offset, index in enumerate(indices):
             if isinstance(result, Exception):
-                counts["errors"] += 1
+                if not offset and getattr(result, "skipped", False):
+                    counts["skipped"] += 1
+                elif not offset:
+                    counts["errors"] += 1
+                    if getattr(result, "details", {}).get("category") == "timeout":
+                        counts["timeouts"] += 1
             else:
                 if offset:
                     result = dict(result, cache_hit=True, duplicate=True)
-                counts["cached" if result.get("cache_hit") else "new"] += 1
+                if not offset:
+                    counts["cached" if result.get("cache_hit") else "new"] += 1
+            if offset:
+                counts["duplicates"] += 1
             results[index] = result
             progress.advance()
 
@@ -56,6 +64,8 @@ def prepare_batch(converter, smiles, progress, force=False):
             else:
                 key = index
             groups.setdefault(key, []).append(index)
+        except ValueError:
+            groups.setdefault(("invalid", str(value)), []).append(index)
         except Exception as error:
             complete([index], error)
 
@@ -70,7 +80,7 @@ def prepare_batch(converter, smiles, progress, force=False):
                     break
                 pending[pool.submit(task, values[indices[0]])] = indices
             if hasattr(progress, "preparation"):
-                progress.preparation(counts, len(pending))
+                progress.preparation(counts, sum(w.active for w in workers))
             if not pending:
                 break
             done, _ = wait(pending, timeout=.2, return_when=FIRST_COMPLETED)

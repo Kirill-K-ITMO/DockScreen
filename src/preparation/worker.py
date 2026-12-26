@@ -32,6 +32,16 @@ def windows_job(process):
     return lambda: kernel.CloseHandle(job)
 
 
+def write_requests(stream, requests, messages):
+    # A full stdin pipe (large graph or stalled child) must never block the timer.
+    try:
+        for request in iter(requests.get, None):
+            stream.write(request)
+            stream.flush()
+    except (OSError, ValueError):
+        messages.put(None)
+
+
 def read_messages(stream, messages):
     try:
         for line in stream:
@@ -53,9 +63,11 @@ class Worker:
         self.stop = stop
         self.process = None
         self.release = None
+        self.active = False
 
     def start(self):
         self.messages = queue.Queue()
+        self.requests = queue.Queue()
         self.process = subprocess.Popen(
             [sys.executable, "-m", "src.preparation.worker", str(os.getpid())],
             cwd=Path(__file__).resolve().parents[2], env=child_environment(1),
@@ -64,6 +76,8 @@ class Worker:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if os.name == "nt":
             self.release = windows_job(self.process)
+        threading.Thread(target=write_requests, args=(self.process.stdin, self.requests, self.messages),
+                         daemon=True).start()
         threading.Thread(target=read_messages, args=(self.process.stdout, self.messages),
                          daemon=True).start()
 
@@ -71,6 +85,7 @@ class Worker:
         proc, self.process = self.process, None
         if proc is None:
             return
+        self.requests.put(None)
         if self.release:
             self.release()
             self.release = None
@@ -86,16 +101,17 @@ class Worker:
         proc.stdout.close()
 
     def run(self, spec, path, timeout):
+        self.active = True
         started = time.monotonic()
         limit = deadline = started + timeout
         stage = "startup"
         history = []
         try:
+            if self.stop.is_set():
+                raise InterruptedError("Preparation cancelled")
             if self.process is None:
                 self.start()
-            stream = self.process.stdin
-            stream.write(json.dumps([spec, str(path), timeout]) + "\n")
-            stream.flush()
+            self.requests.put(json.dumps([spec, str(path), timeout]) + "\n")
             while not self.stop.is_set():
                 try:
                     left = limit - time.monotonic()
@@ -125,6 +141,8 @@ class Worker:
         except BaseException:
             self.close()
             raise
+        finally:
+            self.active = False
 
 
 def send(details):
@@ -138,7 +156,10 @@ def serve(parent):
             return
     from src.preparation.ligands import LigandConverter
     converter = LigandConverter.chemistry_only()
-    converter.report_stage = lambda stage, size=0: send(dict(begin=stage, complexity=size))
+    def report(stage, size=0):
+        converter.last_preparation_details["stage"] = stage
+        send(dict(begin=stage, complexity=size))
+    converter.report_stage = report
     for line in sys.stdin.buffer:
         spec, path, timeout = json.loads(line)
         converter.preparation_seed = spec["seed"]

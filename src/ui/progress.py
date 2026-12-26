@@ -45,7 +45,8 @@ class WorkProgress:
             self._live.refresh()
 
     def preparation(self, counts, active):
-        summary = "  ".join(f"{key} {value}" for key, value in counts.items())
+        fields = [f"{key} {value}" for key, value in counts.items()]
+        summary = "  ".join(fields[:3]) + "\n" + "  ".join(fields[3:])
         self.update(description=f"Ligand preparation · active {active}\n{summary}")
 
     def advance(self):

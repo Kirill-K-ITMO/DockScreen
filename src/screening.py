@@ -42,7 +42,8 @@ def run_screen(root,rows,proteins,docker,*,exhaustiveness=8,workers=4,preparatio
                 prepared[label]=record['path']
                 entry.update(status='prepared',preparation=record)
             except Exception as error:
-                entry.update(status='preparation_failed',error=str(error))
+                entry.update(status='preparation_failed', error=str(error),
+                             details=getattr(error, 'details', {}), skipped=getattr(error, 'skipped', False))
             inputs.append(entry)
     atomic_json(run_dir/'preparation.json',inputs)
     results=docker.run_docking(proteins=proteins,ligand_paths=prepared,

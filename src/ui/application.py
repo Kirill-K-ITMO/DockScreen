@@ -172,7 +172,13 @@ class DockScreenApp:
         try:
             jobs = positive(int(console.input(f"Preparation jobs (current {c.preparation_workers}, capped at CPU budget): ").strip() or c.preparation_workers), "workers")
             timeout = positive(int(console.input(f"Seconds per ligand (current {c.preparation_timeout}): ").strip() or c.preparation_timeout), "timeout")
-            atomic_json(c.settings_file, dict(workers=jobs, timeout=timeout))
+            from src.preparation.failures import MODES
+            console.print("Retry failures: skip = reuse completed errors, timeouts = retry timeouts only, all = retry all failures")
+            mode = console.input(f"Retry mode (current {c.retry_mode}): ").strip().lower() or c.retry_mode
+            if mode not in MODES:
+                raise ValueError("Choose skip, timeouts or all")
+            atomic_json(c.settings_file, dict(workers=jobs, timeout=timeout, retry=mode))
+            c.retry_mode = mode
             c.preparation_timeout = timeout
             c.preparation_workers = jobs
             print_success("Ligand preparation settings saved")
@@ -200,7 +206,7 @@ class DockScreenApp:
             console.print("[dim]  Create data/ligands.csv with name and smiles columns[/dim]")
             return
         
-        force_option = console.input("\n[cyan]Overwrite existing PDBQT files? [y/N]:[/cyan] ").strip().lower()
+        force_option = console.input("\n[cyan]Force recomputation, including cached successes and failures? [y/N]:[/cyan] ").strip().lower()
         force = force_option in ['да', 'yes', 'y', 'д']
         
         stats=self.converter.convert_from_csv(force=force)
@@ -208,6 +214,8 @@ class DockScreenApp:
             print_error(f"CSV error: {stats['input_error']}")
             return
         console.print(f"Prepared: {stats['success']}; cache hits: {stats['cached']}; errors: {stats['failed']}")
+        if stats.get("skipped") or stats.get("timeouts"):
+            console.print(f"Previous failures skipped: {stats['skipped']} | New timeouts: {stats['timeouts']}")
         for name,reason in stats['errors']:
             print_error(f"{name}: {reason}")
         if stats['failed']==0:

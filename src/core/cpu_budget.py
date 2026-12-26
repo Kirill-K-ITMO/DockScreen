@@ -37,14 +37,17 @@ class CpuBudget:
         return self
 
     @contextmanager
-    def reserve(self, count):
+    def reserve(self, count, stop=None):
         positive(count,'task CPU')
         with self.condition:
             if count>self.total:
                 raise ValueError('CPU budget changed; restart this docking request')
             self.waiting+=1
             try:
-                self.condition.wait_for(lambda:self.active+count<=self.total)
+                while self.active + count > self.total:
+                    if stop is not None and stop.is_set():
+                        raise InterruptedError("CPU request cancelled")
+                    self.condition.wait(.2 if stop is not None else None)
                 self.active+=count
                 self.peak=max(self.peak,self.active)
             finally:
