@@ -31,18 +31,19 @@ def run_screen(root,rows,proteins,docker,*,exhaustiveness=8,workers=4,preparatio
     converter.preparation_seed=preparation_seed
     inputs=[];prepared={}
     with WorkProgress('Ligand preparation',len(rows)) as progress:
+        from src.preparation.batch import prepare_batch, unwrap
+        batch = iter(prepare_batch(converter, (v for _, v in rows), progress, force_preparation))
         for i,(name,smiles) in enumerate(rows,1):
             # Input labels are metadata, never filesystem paths or cache keys.
             label=f'row_{i:06d}'
             entry={'row_id':i,'label':label,'name':name,'smiles':smiles}
             try:
-                record=converter.prepare_cached(smiles,force=force_preparation)
+                record=unwrap(next(batch))
                 prepared[label]=record['path']
                 entry.update(status='prepared',preparation=record)
             except Exception as error:
                 entry.update(status='preparation_failed',error=str(error))
             inputs.append(entry)
-            progress.advance()
     atomic_json(run_dir/'preparation.json',inputs)
     results=docker.run_docking(proteins=proteins,ligand_paths=prepared,
         exhaustiveness=exhaustiveness,num_workers=workers,force=force_docking)

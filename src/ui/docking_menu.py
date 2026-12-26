@@ -89,6 +89,8 @@ def docking_menu(app, console, *, library_path=None, source_metadata=None):
     used_labels = set()
     failures = []
     with WorkProgress("Ligand preparation", len(checked)) as progress:
+        from src.preparation.batch import prepare_batch, unwrap
+        batch = iter(prepare_batch(app.converter, (v for _, v in checked), progress, False))
         for i, (name, smiles) in enumerate(checked, 1):
             label = name
             suffix = 0
@@ -100,7 +102,7 @@ def docking_menu(app, console, *, library_path=None, source_metadata=None):
             entry = {'row_id': i, 'label': label, 'name': name, 'smiles': original_smiles}
             if source_ids:entry.update(source_ids[i-1])
             try:
-                record = app.converter.prepare_cached(smiles)
+                record = unwrap(next(batch))
                 prepared[label] = record["path"]
                 selected_smiles[label] = original_smiles
                 selected_metadata[label] = {"input_name": name, "selection_row_id": i}
@@ -111,7 +113,6 @@ def docking_menu(app, console, *, library_path=None, source_metadata=None):
                 entry.update(status='preparation_failed', error=str(error))
             finally:
                 inputs.append(entry)
-                progress.advance()
     for name, error in failures:
         console.print(f"Preparation failed for {name}: {error}", markup=False)
     if not prepared:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import json
+from src.core.cpu_budget import positive, project_budget
 import math
 from threading import local
 import importlib.metadata
@@ -55,6 +57,9 @@ class LigandConverter:
         self.preparation_seed = 42
         self.optimization_iters = (200, 1000)
         self.preparation_timeout = 180
+        self.settings_file = self.project_root / "settings/preparation.json"
+        config = json.loads(self.settings_file.read_text(encoding="utf-8-sig")) if self.settings_file.exists() else {}
+        self.preparation_workers = positive(config.get("workers", 4), "workers")
         self._preparation_local = local()
         self.prepared_results = {}
         self.data_dir = self.project_root / "data"
@@ -80,6 +85,13 @@ class LigandConverter:
         # Check tool availability
         self._check_tools()
     
+    @classmethod
+    def chemistry_only(cls):
+        instance = cls.__new__(cls)
+        instance._preparation_local = local()
+        instance.logger = logging.getLogger(__name__)
+        return instance
+
     def _setup_logging(self):
         """Configure logging to track conversion progress."""
         logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -205,7 +217,8 @@ class LigandConverter:
         spec = {"molecule_id": molecule_id, "canonical_smiles": canonical,
                 "backend": backend, "versions": versions,
                 "platform": platform.platform(), "python": platform.python_version(),
-                "implementation_sha": digest(Path(__file__).read_bytes()),
+                # Frozen 0.5.2 protocol ID. Bump for chemistry changes only.
+                "implementation_sha": "9028920ec6c34c65356205fe54e47680b1c1cb4574298167e81e7fa5403dc07a",
                 "graph_policy_sha": digest(Path(__file__).with_name("validation.py").read_bytes()),
                 "seed": self.preparation_seed, "hydrogens": "add",
                 "embedding": "ETKDGv3_then_random_ETKDGv3", "max_attempts": 1000,
@@ -227,7 +240,14 @@ class LigandConverter:
                 path = Path(directory) / "ligand.pdbqt"
                 method = (self.smiles_to_pdbqt_meeko if spec["backend"] == "meeko"
                           else self.smiles_to_pdbqt_obabel)
-                if not method(spec["canonical_smiles"], spec["molecule_id"], path):
+                worker = getattr(self._preparation_local, "worker", None)
+                with project_budget(self.project_root, preparation=True).reserve(1):
+                    if worker:
+                        self._preparation_local.details = worker.run(spec, path, self.preparation_timeout)
+                        ok = self.last_preparation_details["status"] == "success"
+                    else:
+                        ok = method(spec["canonical_smiles"], spec["molecule_id"], path)
+                if not ok:
                     raise RuntimeError(self.last_preparation_details.get("error", "Ligand preparation failed"))
                 artifact = path.read_bytes()
                 validate_pdbqt(artifact)
@@ -235,6 +255,9 @@ class LigandConverter:
                         "canonical_smiles": spec["canonical_smiles"],
                         "preparation_details": dict(self.last_preparation_details)}, artifact
         entry = self.calculation_cache.get_or_compute("preparation", spec, compute, force=force)
+        validate_pdbqt(entry.artifact)
+        if any(entry.payload.get(k) != spec[k] for k in ("canonical_smiles", "molecule_id")) or entry.payload.get("spec") != spec:
+            raise ValueError("Preparation provenance mismatch")
         # Content hash also distinguishes forced, potentially stochastic preparations.
         path = (self.project_root / "output" / "prepared" / entry.key /
                 (digest(entry.artifact) + ".pdbqt"))
@@ -245,6 +268,9 @@ class LigandConverter:
 
     def convert_single(self, name: str, smiles: str, force: bool = False) -> bool:
         """Compatibility API: publish a verified alias only after preparation succeeds."""
+        return self._publish(name, lambda: self.prepare_cached(smiles, force=force))
+
+    def _publish(self, name, obtain):
         self.validate_name(name)
         output_file = self.output_dir / f"{name}.pdbqt"
         sidecar = output_file.with_suffix(".json")
@@ -252,7 +278,7 @@ class LigandConverter:
         with FileLock(str(self.calculation_cache.locks / f"alias-{alias_key}.lock")):
             self.prepared_results.pop(name, None)
             try:
-                prepared = self.prepare_cached(smiles, force=force)
+                prepared = obtain()
                 atomic_write(output_file, Path(prepared["path"]).read_bytes())
                 atomic_json(sidecar, prepared)
                 self.prepared_results[name] = prepared
@@ -298,12 +324,13 @@ class LigandConverter:
         self._reset_stats()
         rows=list(ligands);self.stats["total"]=len(rows)
         counts=Counter(str(name).strip().casefold() for name,smiles in rows)
+        valid = []
         for name,smiles in rows:
             try:
                 name=self.validate_name(name)
                 if counts[name.casefold()]>1: raise ValueError("Duplicate ligand name in this batch")
                 if not isinstance(smiles,str) or not smiles.strip(): raise ValueError("Empty SMILES")
-                self.convert_single(name,smiles.strip(),force=force)
+                valid.append((name, smiles.strip()))
             except (ValueError,TypeError) as error:
                 try:
                     safe_name = self.validate_name(name)
@@ -318,6 +345,12 @@ class LigandConverter:
                     self.prepared_results.pop(safe_name, None)
                 self.stats["failed"]+=1;self.stats["errors"].append((str(name),str(error)))
                 self.logger.error("%s: %s",name,error)
+        from src.preparation.batch import prepare_batch, unwrap
+        from src.ui.progress import WorkProgress
+        with WorkProgress("Ligand preparation", len(valid)) as progress:
+            results = prepare_batch(self, (v for _, v in valid), progress, force)
+        for (name, _), result in zip(valid, results):
+            self._publish(name, lambda: unwrap(result))
         return self.stats
 
     def get_converted_ligands(self) -> List[Path]:

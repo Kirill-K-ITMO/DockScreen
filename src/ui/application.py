@@ -83,7 +83,7 @@ class DockScreenApp:
                             (7,'Experiment history'),(8,'Database report'),(14,'Local ADMET / HTML report'),
                             (15,'Pareto selection from CSV'), (16,'SMAA / Pareto + SMAA / HTML'),
                             (17,'CSV report → ADMET / Pareto / SMAA')]),
-                ('Settings',[(9,'Readiness check'),(10,'CPU budget'),(11,'Cache statistics'),
+                ('Settings',[(9,'Readiness check'),(10,'CPU budget'),(22,'Ligand preparation'),(11,'Cache statistics'),
                              (12,'Clear cache'),(13,'Project status'),(19,'PyTorch device: auto / gpu / cpu')])]
         for title,items in groups:
             console.print(title,style='bold')
@@ -164,6 +164,18 @@ class DockScreenApp:
     def csv_analysis(self):
         from src.analysis.csv_workflow import csv_analysis_menu
         csv_analysis_menu(self.project_root, console)
+
+    def configure_preparation(self):
+        from src.core.calculation_cache import atomic_json
+        from src.core.cpu_budget import positive
+        c = self.converter
+        try:
+            jobs = positive(int(console.input(f"Preparation jobs (current {c.preparation_workers}, capped at CPU budget): ").strip() or c.preparation_workers), "workers")
+            atomic_json(c.settings_file, dict(workers=jobs))
+            c.preparation_workers = jobs
+            print_success("Ligand preparation settings saved")
+        except (ValueError, OSError) as error:
+            console.print(str(error), markup=False)
 
     def configure_cpu(self):
         pool=project_budget(self.project_root)
@@ -513,7 +525,7 @@ class DockScreenApp:
         actions={'1':self.docking,'2':self.convert_smiles,'3':self.view_ligands,
                  '4':self.generate_reports,'5':self.view_statistics,'6':self.export_to_zip,
                  '7':self.view_db_experiments,'8':self.generate_db_report,
-                 '9':self.check_readiness,'10':self.configure_cpu,'11':self.cache_statistics,
+                 '9':self.check_readiness,'10':self.configure_cpu,'22':self.configure_preparation,'11':self.cache_statistics,
                  '12':self.clear_cache,'13':self.project_status,'14':self.admet_report,'15':self.pareto_csv,
                  '16':self.smaa_preferences,'17':self.csv_analysis,'18':self.qsar,'19':self.configure_torch_device}
         while True:

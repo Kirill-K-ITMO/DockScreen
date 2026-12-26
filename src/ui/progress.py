@@ -5,7 +5,7 @@ import time
 from rich.console import Group
 from rich.live import Live
 from rich.panel import Panel
-from rich.progress import Progress, TextColumn, BarColumn, MofNCompleteColumn, TimeElapsedColumn
+from rich.progress import Progress, TextColumn, BarColumn, MofNCompleteColumn, TimeElapsedColumn, TimeRemainingColumn
 from rich.text import Text
 
 from src.ui.admet_progress import molecule_frame
@@ -16,7 +16,7 @@ class WorkProgress:
     def __init__(self, description, total=None):
         self.progress = Progress(TextColumn("{task.description}"),
             BarColumn(complete_style='green', finished_style='green'),
-            MofNCompleteColumn(), TimeElapsedColumn(), console=console)
+            MofNCompleteColumn(), TimeElapsedColumn(), TimeRemainingColumn(), console=console)
         self.task = self.progress.add_task(description, total=total)
         self._live = None
         self._started = time.monotonic()
@@ -43,6 +43,10 @@ class WorkProgress:
         self.progress.update(self.task, **values)
         if self._live and not self._animate:
             self._live.refresh()
+
+    def preparation(self, counts, active):
+        summary = "  ".join(f"{key} {value}" for key, value in counts.items())
+        self.update(description=f"Ligand preparation · active {active}\n{summary}")
 
     def advance(self):
         self.progress.advance(self.task)

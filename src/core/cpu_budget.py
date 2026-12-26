@@ -20,6 +20,7 @@ def available_cpus():
 
 class CpuBudget:
     def __init__(self, total, per_job=1):
+        self.provisional = False
         self.condition = Condition()
         self.active = self.waiting = self.peak = 0
         self.total = min(positive(total,'cpu_budget'),available_cpus())
@@ -63,7 +64,7 @@ class CpuBudget:
 _registry = {}
 _registry_lock = Lock()
 
-def project_budget(root, *, total=None, per_job=None):
+def project_budget(root, *, total=None, per_job=None, preparation=False):
     root=Path(root).resolve()
     with _registry_lock:
         if root not in _registry:
@@ -73,15 +74,22 @@ def project_budget(root, *, total=None, per_job=None):
             if unknown: raise ValueError(f'Unknown CPU settings: {sorted(unknown)}')
             _registry[root]=CpuBudget(total if total is not None else values.get('cpu_budget',min(4,available_cpus())),
                                       per_job if per_job is not None else values.get('cpu_per_job',1))
+            # A standalone conversion can precede construction of the first
+            # docker with an explicit budget. Never override persisted settings.
+            _registry[root].provisional = preparation and not values and total is None and per_job is None
         else:
             pool=_registry[root]
             if total is not None or per_job is not None:
                 target_total=pool.total if total is None else min(positive(total,'cpu_budget'),available_cpus())
                 target_per=pool.per_job if per_job is None else min(positive(per_job,'cpu_per_job'),target_total)
+                if pool.provisional:
+                    pool.configure(target_total, target_per)
                 if (target_total,target_per)!=(pool.total,pool.per_job):
                     # Explicit reconfiguration belongs to the settings action, not
                     # construction of another utility's private docker instance.
                     raise ValueError('Conflicting CPU settings in one project; use configure_project_cpu')
+        if not preparation:
+            _registry[root].provisional = False
         return _registry[root]
 
 def configure_project_cpu(root, total, per_job=1, *, save=True):
@@ -94,6 +102,7 @@ def configure_project_cpu(root, total, per_job=1, *, save=True):
             pool.configure(total,per_job)
         if save:
             atomic_json(settings_path(root,'cpu_settings.json'),{'cpu_budget':pool.total,'cpu_per_job':pool.per_job})
+        pool.provisional = False
         _registry[root]=pool
         return pool
 
